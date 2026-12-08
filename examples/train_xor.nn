@@ -1,0 +1,80 @@
+import "../std/dl.nn";
+
+int Main() {
+    PrintlnStr("=== Autograd Demo: Treinando MLP (2 -> 4 -> 1) no XOR ===");
+
+    Tape tape = NewTape();
+    defer TapeFree(&tape);
+
+    // Dataset XOR: 4 amostras x 2 entradas
+    f32[8] xData = {
+        0.0f, 0.0f,
+        0.0f, 1.0f,
+        1.0f, 0.0f,
+        1.0f, 1.0f
+    };
+    // Alvos XOR: 4 amostras x 1 saida
+    f32[4] yData = {
+        0.0f,
+        1.0f,
+        1.0f,
+        0.0f
+    };
+
+    // Pesos e bias (parametros persistentes no Tape)
+    f32[8] w1Init = {
+         0.8f, -0.5f,  0.3f,  0.7f,
+        -0.4f,  0.9f, -0.6f,  0.5f
+    };
+    f32[16] b1Init = {
+        0.1f, -0.1f, 0.2f, -0.2f,
+        0.1f, -0.1f, 0.2f, -0.2f,
+        0.1f, -0.1f, 0.2f, -0.2f,
+        0.1f, -0.1f, 0.2f, -0.2f
+    };
+    f32[4] w2Init = { 0.6f, -0.8f, 0.5f, -0.4f };
+    f32[4] b2Init = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+    Tensor* W1 = TapeParam(&tape, MatFromSlice(2, 4, w1Init));
+    Tensor* B1 = TapeParam(&tape, MatFromSlice(4, 4, b1Init));
+    Tensor* W2 = TapeParam(&tape, MatFromSlice(4, 1, w2Init));
+    Tensor* B2 = TapeParam(&tape, MatFromSlice(4, 1, b2Init));
+
+    f32 lr = 1.5f;
+    int epochs = 3000;
+
+    for (int epoch = 0; epoch <= epochs; epoch++) {
+        Tensor* X = TapeConst(&tape, MatFromSlice(4, 2, xData));
+        Tensor* Y = TapeConst(&tape, MatFromSlice(4, 1, yData));
+
+        // Forward: H = Sigmoid(X * W1 + B1), Pred = Sigmoid(H * W2 + B2)
+        Tensor* hPre = AgAdd(&tape, AgMatMul(&tape, X, W1), B1);
+        Tensor* h = AgSigmoid(&tape, hPre);
+        Tensor* outPre = AgAdd(&tape, AgMatMul(&tape, h, W2), B2);
+        Tensor* pred = AgSigmoid(&tape, outPre);
+        Tensor* loss = AgMSELoss(&tape, pred, Y);
+
+        if (epoch % 500 == 0) {
+            printf("Epoch %4d | Loss = %.6f\n", epoch, loss->data.data[0]);
+        }
+
+        if (epoch == epochs) {
+            PrintlnStr("\nPredicoes finais apos treinamento:");
+            for (usize i = 0; i < 4; i++) {
+                printf("  XOR(%.0f, %.0f) = %.4f (esperado: %.0f)\n",
+                    xData[i * 2], xData[i * 2 + 1], pred->data.data[i], yData[i]);
+            }
+        } else {
+            Backward(&tape, loss);
+            SGDStep(W1, lr);
+            SGDStep(B1, lr);
+            SGDStep(W2, lr);
+            SGDStep(B2, lr);
+        }
+
+        // Libera nos intermediarios e zera gradientes dos parametros
+        TapeStepReset(&tape);
+    }
+
+    return 0;
+}

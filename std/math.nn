@@ -1,0 +1,25 @@
+// std/math.nn - Biblioteca matemática padrão (separada das primitivas da linguagem)
+extern f64 sqrt(f64 x);
+extern f32 sqrtf(f32 x);
+extern f64 pow(f64 base, f64 exp);
+extern f32 powf(f32 base, f32 exp);
+extern f64 sin(f64 x);
+extern f64 cos(f64 x);
+extern f64 tan(f64 x);
+extern f64 floor(f64 x);
+extern f64 ceil(f64 x);
+extern f64 fabs(f64 x);
+extern f32 fabsf(f32 x);
+
+const f64 PI = 3.14159265358979323846;
+
+f64 Sqrt(f64 x) { return sqrt(x); }
+f32 Sqrtf(f32 x) { return sqrtf(x); }
+
+int Abs(int x) { return x < 0 ? -x : x; }
+int Min(int a, int b) { return a < b ? a : b; }
+int Max(int a, int b) { return a > b ? a : b; }
+int Clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+f64 MinF(f64 a, f64 b) { return a < b ? a : b; }
+f64 MaxF(f64 a, f64 b) { return a > b ? a : b; }

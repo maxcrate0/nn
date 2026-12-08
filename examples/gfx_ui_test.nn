@@ -1,0 +1,59 @@
+// examples/gfx_ui_test.nn - Teste automatizado headless de std/gfx e std/ui
+import "../std/ui.nn";
+
+int Main() {
+    // 1. Testa Canvas, primitivas e alpha-blending
+    Canvas c = CanvasCreate(320, 240);
+    defer c.Free();
+    c.Clear(ColorHex(0xFF102030));
+    Assert(c.GetPixel(10, 10).argb == 0xFF102030, "Clear deve preencher fundo");
+
+    c.FillRect(20, 20, 60, 40, ColorRed());
+    Assert(c.GetPixel(30, 30).argb == ColorRed().argb, "FillRect deve pintar pixel interno");
+    Assert(c.GetPixel(19, 20).argb == 0xFF102030, "FillRect nao deve vazar fora da borda");
+
+    c.FillCircle(160, 120, 20, ColorGreen());
+    Assert(c.GetPixel(160, 120).argb == ColorGreen().argb, "FillCircle deve pintar centro");
+
+    c.DrawText(20, 180, "nn!", ColorWhite(), 2);
+
+    // 2. Testa UI immediate-mode headless (simulação de clique em botão)
+    UiContext ui = UiCreate(&c, ThemeDark());
+    bool clicked = false;
+
+    // Frame 1: mouse pressiona no botão (x=10..110, y=10..40)
+    ui.BeginFrameHeadless(30, 20, true, true, false);
+    ui.BeginColumn(8, 10);
+    if (UiButton(&ui, "OK", 100, 30)) {
+        clicked = true;
+    }
+    ui.EndLayout();
+    ui.EndFrame();
+    Assert(!clicked, "Botao nao deve disparar antes de soltar");
+
+    // Frame 2: mouse solta no botão -> clique!
+    ui.BeginFrameHeadless(30, 20, false, false, true);
+    ui.BeginColumn(8, 10);
+    if (UiButton(&ui, "OK", 100, 30)) {
+        clicked = true;
+    }
+    ui.EndLayout();
+    ui.EndFrame();
+    Assert(clicked, "Botao deve disparar no mouseReleased");
+
+    // 3. Testa TextEditor (carregamento, inserção, quebra de linha, backspace)
+    TextEditor ed = TextEditorCreate();
+    defer ed.Free();
+    ed.LoadText("ab");
+    Assert(ed.lineCount == 1, "Deve ter 1 linha");
+    ed.cursorCol = 2;
+    ed.InsertChar(99); // 'c' -> "abc"
+    Assert(ed.lines[0].len == 3, "Linha deve ter 3 chars");
+    ed.NewLine();
+    Assert(ed.lineCount == 2, "NewLine deve criar segunda linha");
+    ed.Backspace();
+    Assert(ed.lineCount == 1, "Backspace no inicio da linha deve unir linhas");
+
+    PrintlnStr("[OK] Todos os testes headless de std/gfx e std/ui passaram!");
+    return 0;
+}

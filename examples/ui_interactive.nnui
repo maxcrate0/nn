@@ -1,0 +1,61 @@
+// examples/ui_interactive.nnui - Interface interativa com estado reativo, abas, sliders e botões
+app "nnui - Interface Interativa" (width: 780, height: 500, theme: dark) {
+    state i32 clicks = 0;
+    state f32 gain = 0.50f;
+    state f32 threshold = 0.75f;
+    state bool enabled = true;
+    state i32 activeTab = 0;
+    state str[3] tabNames = { "Controles", "Simulacao", "Sobre" };
+    state f32[6] signal = { 0.2f, 0.5f, 0.8f, 0.4f, 0.9f, 0.6f };
+
+    Column(gap: 14, padding: 20) {
+        Heading("Painel Interativo nnui")
+        TabBar(tabs: tabNames, active: activeTab, width: 420)
+
+        if (activeTab == 0) {
+            Row(gap: 16) {
+                Card("Estado & Acoes", width: 320, height: 250) {
+                    Label("Cliques acumulados: {clicks}")
+                    Label("Ganho atual: {gain}")
+                    Spacer(height: 4)
+                    Row(gap: 8) {
+                        Button("Incrementar") {
+                            clicks += 1;
+                            signal[clicks % 6] = gain;
+                        }
+                        Button("Zerar") {
+                            clicks = 0;
+                        }
+                    }
+                    Spacer(height: 6)
+                    Checkbox("Sistema Ativo", value: enabled)
+                    if (enabled) {
+                        Badge("ONLINE", color: success)
+                    } else {
+                        Badge("PAUSADO", color: danger)
+                    }
+                }
+                Card("Parametros", width: 360, height: 250) {
+                    Slider("Ganho", value: gain, min: 0.0f, max: 1.0f, width: 320)
+                    Slider("Limiar", value: threshold, min: 0.0f, max: 1.0f, width: 320)
+                    Spacer(height: 8)
+                    Label("Nivel de Ganho:")
+                    ProgressBar(value: gain, width: 320, height: 14)
+                }
+            }
+        }
+        if (activeTab == 1) {
+            Card("Sinal Dinamico", width: 680, height: 280) {
+                Label("Ajuste o ganho na aba Controles e clique em Incrementar para atualizar o grafico:")
+                LineChart(values: signal, width: 640, height: 200, color: primary)
+            }
+        }
+        if (activeTab == 2) {
+            Card("Sobre nnui", width: 680, height: 200) {
+                Heading("Linguagem Declarativa nnui")
+                Label("Compila diretamente para nn -> C11 -> binario nativo.")
+                LabelMuted("Sem Garbage Collector, sem VM, Win32 DIB nativo.")
+            }
+        }
+    }
+}

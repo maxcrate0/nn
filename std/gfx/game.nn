@@ -1,0 +1,130 @@
+// std/gfx/game.nn - Primitivas gráficas e utilitários para jogos 2D
+import "../core.nn";
+import "../math.nn";
+import "color.nn";
+import "canvas.nn";
+
+struct Vec2f {
+    public f32 x;
+    public f32 y;
+
+    public Vec2f Add(Vec2f o) { return new Vec2f { x = this.x + o.x, y = this.y + o.y }; }
+    public Vec2f Sub(Vec2f o) { return new Vec2f { x = this.x - o.x, y = this.y - o.y }; }
+    public Vec2f Scale(f32 s) { return new Vec2f { x = this.x * s, y = this.y * s }; }
+    public f32 Length() { return Sqrtf(this.x * this.x + this.y * this.y); }
+}
+
+struct Rectf {
+    public f32 x;
+    public f32 y;
+    public f32 w;
+    public f32 h;
+
+    public bool Contains(f32 px, f32 py) {
+        return px >= this.x && px <= this.x + this.w && py >= this.y && py <= this.y + this.h;
+    }
+
+    public bool Intersects(Rectf o) {
+        return this.x < o.x + o.w && this.x + this.w > o.x &&
+               this.y < o.y + o.h && this.y + this.h > o.y;
+    }
+}
+
+struct Camera2D {
+    public f32 x;
+    public f32 y;
+    public f32 zoom;
+
+    public i32 ToScreenX(f32 wx, i32 viewW) {
+        return cast<i32>((wx - this.x) * this.zoom) + viewW / 2;
+    }
+
+    public i32 ToScreenY(f32 wy, i32 viewH) {
+        return cast<i32>((wy - this.y) * this.zoom) + viewH / 2;
+    }
+}
+
+struct Particle {
+    public f32 x;
+    public f32 y;
+    public f32 vx;
+    public f32 vy;
+    public f32 life;
+    public f32 maxLife;
+    public i32 size;
+    public Color color;
+}
+
+struct ParticleSystem {
+    public Particle* items;
+    public i32 capacity;
+    public i32 count;
+
+    public void Free() {
+        if (this.items != null) {
+            free(this.items);
+            this.items = null;
+        }
+        this.count = 0;
+        this.capacity = 0;
+    }
+
+    public void Spawn(f32 x, f32 y, f32 vx, f32 vy, f32 life, i32 size, Color c) {
+        if (this.count >= this.capacity) { return; }
+        this.items[this.count] = new Particle {
+            x = x, y = y, vx = vx, vy = vy,
+            life = life, maxLife = life, size = size, color = c
+        };
+        this.count++;
+    }
+
+    public void Update(f32 dt) {
+        i32 i = 0;
+        while (i < this.count) {
+            this.items[i].x += this.items[i].vx * dt;
+            this.items[i].y += this.items[i].vy * dt;
+            this.items[i].life -= dt;
+            if (this.items[i].life <= 0.0f) {
+                this.items[i] = this.items[this.count - 1];
+                this.count--;
+            } else {
+                i++;
+            }
+        }
+    }
+
+    public void Draw(Canvas* c) {
+        for (i32 i = 0; i < this.count; i++) {
+            Particle p = this.items[i];
+            f32 alphaRatio = p.maxLife > 0.0f ? (p.life / p.maxLife) : 0.0f;
+            if (alphaRatio < 0.0f) { alphaRatio = 0.0f; }
+            u8 alpha = cast<u8>(alphaRatio * 255.0f);
+            Color col = p.color.WithAlpha(alpha);
+            if (p.size <= 1) {
+                c.SetPixel(cast<i32>(p.x), cast<i32>(p.y), col);
+            } else {
+                c.FillCircle(cast<i32>(p.x), cast<i32>(p.y), p.size, col);
+            }
+        }
+    }
+}
+
+ParticleSystem ParticleSystemCreate(i32 capacity) {
+    Particle* buf = cast<Particle*>(calloc(cast<usize>(capacity), sizeof(Particle)));
+    return new ParticleSystem { items = buf, capacity = capacity, count = 0 };
+}
+
+// PRNG rápido (xorshift32) para jogos e partículas
+u32 RngNext(u32* state) {
+    u32 x = *state;
+    if (x == 0) { x = 2463534242; }
+    x = x ^ (x << 13);
+    x = x ^ (x >> 17);
+    x = x ^ (x << 5);
+    *state = x;
+    return x;
+}
+
+f32 RngFloat(u32* state) {
+    return cast<f32>(RngNext(state) & 0xFFFF) / 65535.0f;
+}

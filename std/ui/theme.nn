@@ -1,0 +1,60 @@
+// std/ui/theme.nn - Temas visuais (Dark / Light) para std/ui
+import "../gfx/color.nn";
+
+struct Theme {
+    public Color bg;
+    public Color surface;
+    public Color surfaceHover;
+    public Color surfaceActive;
+    public Color border;
+    public Color primary;
+    public Color primaryHover;
+    public Color text;
+    public Color textMuted;
+    public Color accent;
+    public Color success;
+    public Color warning;
+    public Color danger;
+    public i32 radius;
+    public i32 fontScale;
+}
+
+Theme ThemeDark() {
+    return new Theme {
+        bg            = ColorHex(0xFF12151C),
+        surface       = ColorHex(0xFF1C212B),
+        surfaceHover  = ColorHex(0xFF262D3B),
+        surfaceActive = ColorHex(0xFF2F3849),
+        border        = ColorHex(0xFF323B4D),
+        primary       = ColorHex(0xFF3B82F6),
+        primaryHover  = ColorHex(0xFF60A5FA),
+        text          = ColorHex(0xFFF1F5F9),
+        textMuted     = ColorHex(0xFF94A3B8),
+        accent        = ColorHex(0xFF38BDF8),
+        success       = ColorHex(0xFF22C55E),
+        warning       = ColorHex(0xFFF59E0B),
+        danger        = ColorHex(0xFFEF4444),
+        radius        = 6,
+        fontScale     = 1
+    };
+}
+
+Theme ThemeLight() {
+    return new Theme {
+        bg            = ColorHex(0xFFF1F5F9),
+        surface       = ColorHex(0xFFFFFFFF),
+        surfaceHover  = ColorHex(0xFFE2E8F0),
+        surfaceActive = ColorHex(0xFFCBD5E1),
+        border        = ColorHex(0xFFCBD5E1),
+        primary       = ColorHex(0xFF2563EB),
+        primaryHover  = ColorHex(0xFF3B82F6),
+        text          = ColorHex(0xFF0F172A),
+        textMuted     = ColorHex(0xFF64748B),
+        accent        = ColorHex(0xFF0284C7),
+        success       = ColorHex(0xFF16A34A),
+        warning       = ColorHex(0xFFD97706),
+        danger        = ColorHex(0xFFDC2626),
+        radius        = 6,
+        fontScale     = 1
+    };
+}

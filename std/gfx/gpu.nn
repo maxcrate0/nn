@@ -1,0 +1,143 @@
+// std/gfx/gpu.nn - Renderizador 2D acelerado por GPU (OpenGL/WGL)
+import "../core.nn";
+import "color.nn";
+import "font.nn";
+import "window.nn";
+
+extern void nn_gpu_begin(void* win);
+extern void nn_gpu_end(void* win);
+extern void nn_gpu_clear(void* win, u32 argb);
+extern void nn_gpu_set_clip(void* win, i32 x, i32 y, i32 w, i32 h);
+extern void nn_gpu_reset_clip(void* win);
+extern void nn_gpu_fill_rect(void* win, i32 x, i32 y, i32 w, i32 h, u32 argb);
+extern void nn_gpu_fill_rect_gradient_v(void* win, i32 x, i32 y, i32 w, i32 h, u32 top_argb, u32 bottom_argb);
+extern void nn_gpu_draw_rect(void* win, i32 x, i32 y, i32 w, i32 h, u32 argb);
+extern void nn_gpu_fill_rounded_rect(void* win, i32 x, i32 y, i32 w, i32 h, i32 r, u32 argb);
+extern void nn_gpu_draw_line(void* win, i32 x0, i32 y0, i32 x1, i32 y1, u32 argb);
+extern void nn_gpu_fill_circle(void* win, i32 cx, i32 cy, i32 r, u32 argb);
+extern void nn_gpu_draw_circle(void* win, i32 cx, i32 cy, i32 r, u32 argb);
+extern void nn_gpu_fill_triangle(void* win, i32 x0, i32 y0, i32 x1, i32 y1, i32 x2, i32 y2, u32 argb);
+extern void nn_gpu_draw_triangle(void* win, i32 x0, i32 y0, i32 x1, i32 y1, i32 x2, i32 y2, u32 argb);
+extern void nn_gpu_draw_glyph(void* win, i32 x, i32 y, u64 glyph, u32 argb, i32 scale);
+
+struct GpuCanvas {
+    public void* winHandle;
+
+    public bool IsSupported() {
+        return this.winHandle != null && nn_win_is_gpu(this.winHandle) != 0;
+    }
+
+    public void Begin() {
+        if (this.winHandle != null) {
+            nn_gpu_begin(this.winHandle);
+        }
+    }
+
+    public void End() {
+        if (this.winHandle != null) {
+            nn_gpu_end(this.winHandle);
+        }
+    }
+
+    public void Clear(Color c) {
+        if (this.winHandle != null) {
+            nn_gpu_clear(this.winHandle, c.argb);
+        }
+    }
+
+    public void SetClip(i32 x, i32 y, i32 w, i32 h) {
+        if (this.winHandle != null) {
+            nn_gpu_set_clip(this.winHandle, x, y, w, h);
+        }
+    }
+
+    public void ResetClip() {
+        if (this.winHandle != null) {
+            nn_gpu_reset_clip(this.winHandle);
+        }
+    }
+
+    public void FillRect(i32 x, i32 y, i32 w, i32 h, Color c) {
+        if (this.winHandle != null) {
+            nn_gpu_fill_rect(this.winHandle, x, y, w, h, c.argb);
+        }
+    }
+
+    public void FillRectGradientV(i32 x, i32 y, i32 w, i32 h, Color top, Color bottom) {
+        if (this.winHandle != null) {
+            nn_gpu_fill_rect_gradient_v(this.winHandle, x, y, w, h, top.argb, bottom.argb);
+        }
+    }
+
+    public void DrawRect(i32 x, i32 y, i32 w, i32 h, Color c) {
+        if (this.winHandle != null) {
+            nn_gpu_draw_rect(this.winHandle, x, y, w, h, c.argb);
+        }
+    }
+
+    public void FillRoundedRect(i32 x, i32 y, i32 w, i32 h, i32 r, Color c) {
+        if (this.winHandle != null) {
+            nn_gpu_fill_rounded_rect(this.winHandle, x, y, w, h, r, c.argb);
+        }
+    }
+
+    public void DrawLine(i32 x0, i32 y0, i32 x1, i32 y1, Color c) {
+        if (this.winHandle != null) {
+            nn_gpu_draw_line(this.winHandle, x0, y0, x1, y1, c.argb);
+        }
+    }
+
+    public void FillCircle(i32 cx, i32 cy, i32 r, Color c) {
+        if (this.winHandle != null) {
+            nn_gpu_fill_circle(this.winHandle, cx, cy, r, c.argb);
+        }
+    }
+
+    public void DrawCircle(i32 cx, i32 cy, i32 r, Color c) {
+        if (this.winHandle != null) {
+            nn_gpu_draw_circle(this.winHandle, cx, cy, r, c.argb);
+        }
+    }
+
+    public void FillTriangle(i32 x0, i32 y0, i32 x1, i32 y1, i32 x2, i32 y2, Color c) {
+        if (this.winHandle != null) {
+            nn_gpu_fill_triangle(this.winHandle, x0, y0, x1, y1, x2, y2, c.argb);
+        }
+    }
+
+    public void DrawTriangle(i32 x0, i32 y0, i32 x1, i32 y1, i32 x2, i32 y2, Color c) {
+        if (this.winHandle != null) {
+            nn_gpu_draw_triangle(this.winHandle, x0, y0, x1, y1, x2, y2, c.argb);
+        }
+    }
+
+    public void DrawChar(i32 x, i32 y, u8 ch, Color c, i32 scale) {
+        if (this.winHandle != null) {
+            nn_gpu_draw_glyph(this.winHandle, x, y, FontGetGlyph(ch), c.argb, scale);
+        }
+    }
+
+    public void DrawText(i32 x, i32 y, str text, Color c, i32 scale) {
+        if (this.winHandle == null) { return; }
+        if (scale < 1) { scale = 1; }
+        i32 cx = x;
+        i32 cy = y;
+        i32 stepX = 8 * scale;
+        i32 stepY = 10 * scale;
+        for (usize i = 0; i < text.len; i++) {
+            u8 ch = text[i];
+            if (ch == 10) {
+                cx = x;
+                cy += stepY;
+            } else {
+                nn_gpu_draw_glyph(this.winHandle, cx, cy, FontGetGlyph(ch), c.argb, scale);
+                cx += stepX;
+            }
+        }
+    }
+}
+
+GpuCanvas GpuCanvasCreate(Window* win) {
+    void* h = win != null ? win.handle : null;
+    return new GpuCanvas { winHandle = h };
+}

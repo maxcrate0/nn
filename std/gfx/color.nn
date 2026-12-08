@@ -1,0 +1,63 @@
+// std/gfx/color.nn - Cores RGBA (formato ARGB 32-bit compatível com DIB/Win32)
+import "../core.nn";
+
+struct Color {
+    public u32 argb;
+
+    public u8 A() { return cast<u8>((this.argb >> 24) & 0xFF); }
+    public u8 R() { return cast<u8>((this.argb >> 16) & 0xFF); }
+    public u8 G() { return cast<u8>((this.argb >> 8) & 0xFF); }
+    public u8 B() { return cast<u8>(this.argb & 0xFF); }
+
+    public Color WithAlpha(u8 a) {
+        u32 rgb = this.argb & 0x00FFFFFF;
+        return new Color { argb = rgb | (cast<u32>(a) << 24) };
+    }
+}
+
+Color Rgb(u8 r, u8 g, u8 b) {
+    u32 v = (cast<u32>(255) << 24) | (cast<u32>(r) << 16) | (cast<u32>(g) << 8) | cast<u32>(b);
+    return new Color { argb = v };
+}
+
+Color Rgba(u8 r, u8 g, u8 b, u8 a) {
+    u32 v = (cast<u32>(a) << 24) | (cast<u32>(r) << 16) | (cast<u32>(g) << 8) | cast<u32>(b);
+    return new Color { argb = v };
+}
+
+Color ColorHex(u32 argb) {
+    return new Color { argb = argb };
+}
+
+Color ColorLerp(Color c1, Color c2, f32 t) {
+    if (t <= 0.0f) { return c1; }
+    if (t >= 1.0f) { return c2; }
+    i32 a = cast<i32>(c1.A()) + cast<i32>(cast<f32>(cast<i32>(c2.A()) - cast<i32>(c1.A())) * t);
+    i32 r = cast<i32>(c1.R()) + cast<i32>(cast<f32>(cast<i32>(c2.R()) - cast<i32>(c1.R())) * t);
+    i32 g = cast<i32>(c1.G()) + cast<i32>(cast<f32>(cast<i32>(c2.G()) - cast<i32>(c1.G())) * t);
+    i32 b = cast<i32>(c1.B()) + cast<i32>(cast<f32>(cast<i32>(c2.B()) - cast<i32>(c1.B())) * t);
+    return Rgba(cast<u8>(r), cast<u8>(g), cast<u8>(b), cast<u8>(a));
+}
+
+u32 BlendArgb(u32 dst, u32 src) {
+    u32 a = (src >> 24) & 0xFF;
+    if (a == 255) { return src; }
+    if (a == 0) { return dst; }
+    u32 inv = 255 - a;
+    u32 r = (((src >> 16) & 0xFF) * a + ((dst >> 16) & 0xFF) * inv) / 255;
+    u32 g = (((src >> 8) & 0xFF) * a + ((dst >> 8) & 0xFF) * inv) / 255;
+    u32 b = ((src & 0xFF) * a + (dst & 0xFF) * inv) / 255;
+    return (cast<u32>(255) << 24) | (r << 16) | (g << 8) | b;
+}
+
+Color ColorWhite()   { return Rgb(255, 255, 255); }
+Color ColorBlack()   { return Rgb(0, 0, 0); }
+Color ColorRed()     { return Rgb(235, 87, 87); }
+Color ColorGreen()   { return Rgb(39, 174, 96); }
+Color ColorBlue()    { return Rgb(47, 128, 237); }
+Color ColorYellow()  { return Rgb(242, 201, 76); }
+Color ColorCyan()    { return Rgb(86, 204, 242); }
+Color ColorPurple()  { return Rgb(155, 81, 224); }
+Color ColorOrange()  { return Rgb(242, 153, 74); }
+Color ColorGray()    { return Rgb(130, 130, 130); }
+Color ColorClear()   { return Rgba(0, 0, 0, 0); }

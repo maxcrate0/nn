@@ -1,0 +1,46 @@
+// std/string.nn - Operações de string separadas em biblioteca padrão
+import "core.nn";
+
+bool StrStartsWith(str s, str prefix) {
+    if (prefix.len > s.len) {
+        return false;
+    }
+    return s[0..prefix.len] == prefix;
+}
+
+bool StrEndsWith(str s, str suffix) {
+    if (suffix.len > s.len) {
+        return false;
+    }
+    return s[(s.len - suffix.len)..s.len] == suffix;
+}
+
+isize StrIndexOf(str s, u8 ch) {
+    for (usize i = 0; i < s.len; i++) {
+        if (s[i] == ch) {
+            return cast<isize>(i);
+        }
+    }
+    return -1;
+}
+
+bool StrContainsByte(str s, u8 ch) {
+    return StrIndexOf(s, ch) >= 0;
+}
+
+// Concatenação explícita alocada (quem chama libera com free(res.ptr) ou defer)
+str StrConcat(str a, str b) {
+    usize total = a.len + b.len;
+    u8* buf = cast<u8*>(malloc(total + 1));
+    if (buf == null) {
+        return "";
+    }
+    for (usize i = 0; i < a.len; i++) {
+        buf[i] = a[i];
+    }
+    for (usize i = 0; i < b.len; i++) {
+        buf[a.len + i] = b[i];
+    }
+    buf[total] = 0;
+    return cast<str>(buf[0..total]);
+}

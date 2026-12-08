@@ -1,0 +1,369 @@
+// std/dl/optim.nn - Otimizadores (Adam, AdamW, Lion, Muon, L-BFGS)
+import "autograd.nn";
+
+// ============================================================================
+// 1. Adam & AdamW
+// ============================================================================
+
+struct AdamState {
+    public Matrix m;
+    public Matrix v;
+    public usize step;
+
+    public void Free() {
+        this.m.Free();
+        this.v.Free();
+        this.step = 0;
+    }
+}
+
+AdamState NewAdamState(Tensor* param) {
+    return new AdamState {
+        m = MatZeros(param->data.rows, param->data.cols),
+        v = MatZeros(param->data.rows, param->data.cols),
+        step = 0
+    };
+}
+
+void AdamStep(AdamState* st, Tensor* param, f32 lr, f32 beta1, f32 beta2, f32 eps) {
+    st->step++;
+    f32 t = cast<f32>(st->step);
+    f32 bc1 = 1.0f - powf(beta1, t);
+    f32 bc2 = 1.0f - powf(beta2, t);
+    usize n = param->data.rows * param->data.cols;
+
+    for (usize i = 0; i < n; i++) {
+        f32 g = param->grad.data[i];
+        f32 m = beta1 * st->m.data[i] + (1.0f - beta1) * g;
+        f32 v = beta2 * st->v.data[i] + (1.0f - beta2) * g * g;
+        st->m.data[i] = m;
+        st->v.data[i] = v;
+
+        f32 mHat = m / bc1;
+        f32 vHat = v / bc2;
+        param->data.data[i] -= lr * mHat / (sqrtf(vHat) + eps);
+    }
+}
+
+void AdamWStep(AdamState* st, Tensor* param, f32 lr, f32 beta1, f32 beta2, f32 eps, f32 weightDecay) {
+    st->step++;
+    f32 t = cast<f32>(st->step);
+    f32 bc1 = 1.0f - powf(beta1, t);
+    f32 bc2 = 1.0f - powf(beta2, t);
+    usize n = param->data.rows * param->data.cols;
+
+    for (usize i = 0; i < n; i++) {
+        f32 w = param->data.data[i];
+        f32 g = param->grad.data[i];
+
+        // Decoupled weight decay
+        w -= lr * weightDecay * w;
+
+        f32 m = beta1 * st->m.data[i] + (1.0f - beta1) * g;
+        f32 v = beta2 * st->v.data[i] + (1.0f - beta2) * g * g;
+        st->m.data[i] = m;
+        st->v.data[i] = v;
+
+        f32 mHat = m / bc1;
+        f32 vHat = v / bc2;
+        param->data.data[i] = w - lr * mHat / (sqrtf(vHat) + eps);
+    }
+}
+
+// ============================================================================
+// 2. Lion (EvoLved Sign Momentum)
+// ============================================================================
+
+struct LionState {
+    public Matrix m;
+
+    public void Free() {
+        this.m.Free();
+    }
+}
+
+LionState NewLionState(Tensor* param) {
+    return new LionState {
+        m = MatZeros(param->data.rows, param->data.cols)
+    };
+}
+
+void LionStep(LionState* st, Tensor* param, f32 lr, f32 beta1, f32 beta2, f32 weightDecay) {
+    usize n = param->data.rows * param->data.cols;
+    for (usize i = 0; i < n; i++) {
+        f32 w = param->data.data[i];
+        f32 g = param->grad.data[i];
+        f32 m = st->m.data[i];
+
+        f32 c = beta1 * m + (1.0f - beta1) * g;
+        f32 sgn = 0.0f;
+        if (c > 0.0f) {
+            sgn = 1.0f;
+        } else if (c < 0.0f) {
+            sgn = -1.0f;
+        }
+
+        param->data.data[i] = w - lr * (sgn + weightDecay * w);
+        st->m.data[i] = beta2 * m + (1.0f - beta2) * g;
+    }
+}
+
+// ============================================================================
+// 3. Muon (Momentum Orthogonalized by Newton-Schulz)
+// ============================================================================
+
+struct MuonState {
+    public Matrix m;
+
+    public void Free() {
+        this.m.Free();
+    }
+}
+
+MuonState NewMuonState(Tensor* param) {
+    return new MuonState {
+        m = MatZeros(param->data.rows, param->data.cols)
+    };
+}
+
+// Newton-Schulz 5a ordem para ortogonalizacao de matrizes 2D
+Matrix NewtonSchulz5(Matrix g, int steps) {
+    f32 a = 3.4445f;
+    f32 b = -4.7750f;
+    f32 c = 2.0315f;
+
+    Matrix x = g.Clone();
+    usize n = x.rows * x.cols;
+
+    // Normaliza pela norma de Frobenius
+    f32 normSq = 0.0f;
+    for (usize i = 0; i < n; i++) {
+        normSq += x.data[i] * x.data[i];
+    }
+    f32 norm = sqrtf(normSq) + 1e-7f;
+    for (usize i = 0; i < n; i++) {
+        x.data[i] /= norm;
+    }
+
+    bool tall = x.rows > x.cols;
+    if (tall) {
+        Matrix xt = MatTranspose(x);
+        x.Free();
+        x = xt;
+    }
+
+    for (int s = 0; s < steps; s++) {
+        Matrix xt = MatTranspose(x);
+        Matrix A = MatMul(x, xt);
+        Matrix A2 = MatMul(A, A);
+
+        // B = b*A + c*A^2
+        usize an = A.rows * A.cols;
+        Matrix B = MatZeros(A.rows, A.cols);
+        for (usize i = 0; i < an; i++) {
+            B.data[i] = b * A.data[i] + c * A2.data[i];
+        }
+
+        Matrix Bx = MatMul(B, x);
+        Matrix nextX = MatZeros(x.rows, x.cols);
+        usize xn = x.rows * x.cols;
+        for (usize i = 0; i < xn; i++) {
+            nextX.data[i] = a * x.data[i] + Bx.data[i];
+        }
+
+        xt.Free();
+        A.Free();
+        A2.Free();
+        B.Free();
+        Bx.Free();
+        x.Free();
+        x = nextX;
+    }
+
+    if (tall) {
+        Matrix xt = MatTranspose(x);
+        x.Free();
+        x = xt;
+    }
+    return x;
+}
+
+void MuonStep(MuonState* st, Tensor* param, f32 lr, f32 momentum, bool nesterov, int nsSteps, f32 weightDecay) {
+    usize n = param->data.rows * param->data.cols;
+    Matrix gEff = MatZeros(param->data.rows, param->data.cols);
+    defer gEff.Free();
+
+    for (usize i = 0; i < n; i++) {
+        f32 g = param->grad.data[i];
+        f32 m = momentum * st->m.data[i] + g;
+        st->m.data[i] = m;
+        if (nesterov) {
+            gEff.data[i] = g + momentum * m;
+        } else {
+            gEff.data[i] = m;
+        }
+    }
+
+    if (param->data.rows > 1 && param->data.cols > 1) {
+        Matrix orth = NewtonSchulz5(gEff, nsSteps);
+        defer orth.Free();
+        f32 ratio = cast<f32>(param->data.rows) / cast<f32>(param->data.cols);
+        f32 scale = ratio > 1.0f ? sqrtf(ratio) : 1.0f;
+        for (usize i = 0; i < n; i++) {
+            f32 w = param->data.data[i];
+            param->data.data[i] = w - lr * (orth.data[i] * scale + weightDecay * w);
+        }
+    } else {
+        for (usize i = 0; i < n; i++) {
+            f32 w = param->data.data[i];
+            param->data.data[i] = w - lr * (gEff.data[i] + weightDecay * w);
+        }
+    }
+}
+
+// ============================================================================
+// 4. L-BFGS (Limited-memory BFGS - Two-loop recursion)
+// ============================================================================
+
+struct LBFGSState {
+    public usize dim;
+    public usize maxHist;
+    public usize count;
+    public usize head;
+    public bool hasPrev;
+    public f32* prevX;
+    public f32* prevG;
+    public f32* sHist;   // maxHist * dim
+    public f32* yHist;   // maxHist * dim
+    public f32* rhoHist; // maxHist
+    public f32* q;
+    public f32* r;
+    public f32* alpha;
+
+    public void Free() {
+        if (this.prevX != null) { free(this.prevX); this.prevX = null; }
+        if (this.prevG != null) { free(this.prevG); this.prevG = null; }
+        if (this.sHist != null) { free(this.sHist); this.sHist = null; }
+        if (this.yHist != null) { free(this.yHist); this.yHist = null; }
+        if (this.rhoHist != null) { free(this.rhoHist); this.rhoHist = null; }
+        if (this.q != null) { free(this.q); this.q = null; }
+        if (this.r != null) { free(this.r); this.r = null; }
+        if (this.alpha != null) { free(this.alpha); this.alpha = null; }
+    }
+}
+
+LBFGSState NewLBFGSState(Tensor* param, usize historySize) {
+    usize dim = param->data.rows * param->data.cols;
+    usize mh = historySize > 0 ? historySize : 10;
+    return new LBFGSState {
+        dim = dim,
+        maxHist = mh,
+        count = 0,
+        head = 0,
+        hasPrev = false,
+        prevX = cast<f32*>(calloc(dim, sizeof(f32))),
+        prevG = cast<f32*>(calloc(dim, sizeof(f32))),
+        sHist = cast<f32*>(calloc(mh * dim, sizeof(f32))),
+        yHist = cast<f32*>(calloc(mh * dim, sizeof(f32))),
+        rhoHist = cast<f32*>(calloc(mh, sizeof(f32))),
+        q = cast<f32*>(calloc(dim, sizeof(f32))),
+        r = cast<f32*>(calloc(dim, sizeof(f32))),
+        alpha = cast<f32*>(calloc(mh, sizeof(f32)))
+    };
+}
+
+f32 VecDot(f32* a, f32* b, usize n) {
+    f32 acc = 0.0f;
+    for (usize i = 0; i < n; i++) {
+        acc += a[i] * b[i];
+    }
+    return acc;
+}
+
+void LBFGSStep(LBFGSState* st, Tensor* param, f32 lr) {
+    usize n = st->dim;
+    f32* x = param->data.data;
+    f32* g = param->grad.data;
+
+    if (!st->hasPrev) {
+        for (usize i = 0; i < n; i++) {
+            st->prevX[i] = x[i];
+            st->prevG[i] = g[i];
+            x[i] -= lr * g[i];
+        }
+        st->hasPrev = true;
+        return;
+    }
+
+    // Calcula s = x - prevX, y = g - prevG e verifica curvatura y.s > 0
+    usize slot = st->head;
+    f32* sSlot = st->sHist + slot * n;
+    f32* ySlot = st->yHist + slot * n;
+    f32 ys = 0.0f;
+    f32 yy = 0.0f;
+    for (usize i = 0; i < n; i++) {
+        f32 si = x[i] - st->prevX[i];
+        f32 yi = g[i] - st->prevG[i];
+        sSlot[i] = si;
+        ySlot[i] = yi;
+        ys += yi * si;
+        yy += yi * yi;
+    }
+
+    if (ys > 1e-10f) {
+        st->rhoHist[slot] = 1.0f / ys;
+        st->head = (st->head + 1) % st->maxHist;
+        if (st->count < st->maxHist) {
+            st->count++;
+        }
+    }
+
+    for (usize i = 0; i < n; i++) {
+        st->q[i] = g[i];
+    }
+
+    // Two-loop recursion: loop reverso (mais recente -> mais antigo)
+    for (usize k = 0; k < st->count; k++) {
+        usize idx = (st->head + st->maxHist - 1 - k) % st->maxHist;
+        f32* sk = st->sHist + idx * n;
+        f32* yk = st->yHist + idx * n;
+        f32 a = st->rhoHist[idx] * VecDot(sk, st->q, n);
+        st->alpha[idx] = a;
+        for (usize i = 0; i < n; i++) {
+            st->q[i] -= a * yk[i];
+        }
+    }
+
+    f32 gamma = 1.0f;
+    if (st->count > 0 && yy > 1e-12f) {
+        usize last = (st->head + st->maxHist - 1) % st->maxHist;
+        f32* sLast = st->sHist + last * n;
+        f32* yLast = st->yHist + last * n;
+        f32 lastYY = VecDot(yLast, yLast, n);
+        if (lastYY > 1e-12f) {
+            gamma = VecDot(sLast, yLast, n) / lastYY;
+        }
+    }
+
+    for (usize i = 0; i < n; i++) {
+        st->r[i] = gamma * st->q[i];
+    }
+
+    // Loop forward (mais antigo -> mais recente)
+    for (usize k = st->count; k > 0; k--) {
+        usize idx = (st->head + st->maxHist - k) % st->maxHist;
+        f32* sk = st->sHist + idx * n;
+        f32* yk = st->yHist + idx * n;
+        f32 beta = st->rhoHist[idx] * VecDot(yk, st->r, n);
+        f32 diff = st->alpha[idx] - beta;
+        for (usize i = 0; i < n; i++) {
+            st->r[i] += diff * sk[i];
+        }
+    }
+
+    for (usize i = 0; i < n; i++) {
+        st->prevX[i] = x[i];
+        st->prevG[i] = g[i];
+        x[i] -= lr * st->r[i];
+    }
+}

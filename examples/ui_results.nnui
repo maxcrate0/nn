@@ -1,0 +1,41 @@
+// examples/ui_results.nnui - Interface básica para exibição de resultados e métricas
+app "nnui - Dashboard de Resultados" (width: 820, height: 520, theme: dark) {
+    state f32[5] scores = { 0.62f, 0.74f, 0.81f, 0.89f, 0.94f };
+    state str[5] epochs = { "Ep1", "Ep2", "Ep3", "Ep4", "Ep5" };
+    state f32[8] lossCurve = { 1.42f, 1.10f, 0.85f, 0.61f, 0.44f, 0.31f, 0.22f, 0.16f };
+    state f32 accuracy = 0.94f;
+
+    Column(gap: 14, padding: 20) {
+        Heading("Relatorio de Treinamento & Metricas")
+        LabelMuted("Interface declarativa em nnui compilada nativamente via nnc")
+
+        Row(gap: 14) {
+            Card("Acuracia Final", width: 240, height: 130) {
+                Heading("94.0%")
+                ProgressBar(value: accuracy, width: 200, height: 14)
+                Badge("CONVERGIU", color: success)
+            }
+            Card("Loss Atual", width: 240, height: 130) {
+                Heading("0.160")
+                LabelMuted("Otimizador: AdamW (lr=0.001)")
+                Badge("ESTAVEL", color: accent)
+            }
+            Card("Throughput", width: 240, height: 130) {
+                Heading("12.4k/s")
+                LabelMuted("AOT nativo C11 + GCC -O3")
+                Badge("OK", color: primary)
+            }
+        }
+
+        Row(gap: 14) {
+            Column(gap: 6) {
+                Label("Acuracia por Epoca")
+                BarChart(values: scores, labels: epochs, width: 370, height: 220)
+            }
+            Column(gap: 6) {
+                Label("Curva de Loss")
+                LineChart(values: lossCurve, width: 370, height: 220, color: accent)
+            }
+        }
+    }
+}

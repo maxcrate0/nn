@@ -1,0 +1,59 @@
+import "../std/core.nn";
+
+struct Vec2 {
+    public f32 x;
+    public f32 y;
+
+    public f32 Dot(Vec2 other) {
+        return this.x * other.x + this.y * other.y;
+    }
+
+    public void Scale(f32 factor) {
+        this.x *= factor;
+        this.y *= factor;
+    }
+}
+
+i64 SumSlice(Span<int> nums) {
+    i64 total = 0;
+    foreach (var n in nums) {
+        total += n;
+    }
+    return total;
+}
+
+int Main() {
+    PrintlnStr("=== Linguagem nn: Demo ===");
+
+    // 1. Structs e metodos zero-cost (sintaxe C#)
+    var v = new Vec2 { x = 3.0f, y = 4.0f };
+    v.Scale(2.0f);
+    printf("Vec2 = (%.1f, %.1f), Dot = %.1f\n", v.x, v.y, v.Dot(v));
+
+    // 2. Arrays fixos, Slices / Span<T> e foreach sem ponteiros
+    int[5] arr = { 10, 20, 30, 40, 50 };
+    Span<int> sub = arr[1..4]; // { 20, 30, 40 }
+    printf("Soma do slice [1..4] = %lld (len=%zu)\n", SumSlice(sub), sub.len);
+
+    // 3. Controle de baixo nivel quando necessario + defer deterministico
+    int* raw = cast<int*>(malloc(sizeof(int) * 4));
+    Assert(raw != null, "Falha ao alocar memoria");
+    defer {
+        free(raw);
+        PrintlnStr("Memoria liberada via defer!");
+    }
+
+    for (int i = 0; i < 4; i++) {
+        *(raw + i) = (i + 1) * 100;
+    }
+    printf("Aritmetica de ponteiros: raw[2] = %d\n", raw[2]);
+
+    // 4. Strings nativas (slices UTF-8 imutaveis)
+    str a = "nn";
+    str b = "nn";
+    if (a == b) {
+        printf("Comparacao de str funciona por valor! (len=%zu)\n", a.len);
+    }
+
+    return 0;
+}

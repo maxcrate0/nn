@@ -1,0 +1,4 @@
+// std/dl.nn - Ponto de entrada principal da biblioteca de Deep Learning
+import "dl/matrix.nn";
+import "dl/autograd.nn";
+import "dl/optim.nn";

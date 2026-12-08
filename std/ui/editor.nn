@@ -1,0 +1,358 @@
+// std/ui/editor.nn - Editor de texto multi-linha completo para std/ui
+import "../core.nn";
+import "../gfx/color.nn";
+import "../gfx/canvas.nn";
+import "context.nn";
+
+extern int snprintf(char* buf, usize size, char* fmt, ...);
+
+struct EditorLine {
+    public u8* data;
+    public i32 len;
+    public i32 cap;
+
+    public void EnsureCap(i32 needed) {
+        if (needed <= this.cap) { return; }
+        i32 newCap = this.cap < 32 ? 32 : this.cap * 2;
+        while (newCap < needed) { newCap *= 2; }
+        u8* p = cast<u8*>(realloc(this.data, cast<usize>(newCap)));
+        if (p == null) { return; }
+        this.data = p;
+        this.cap = newCap;
+    }
+
+    public void InsertAt(i32 col, u8 ch) {
+        if (col < 0) { col = 0; }
+        if (col > this.len) { col = this.len; }
+        this.EnsureCap(this.len + 2);
+        for (i32 i = this.len; i > col; i--) {
+            this.data[i] = this.data[i - 1];
+        }
+        this.data[col] = ch;
+        this.len++;
+        this.data[this.len] = 0;
+    }
+
+    public void RemoveAt(i32 col) {
+        if (col < 0 || col >= this.len) { return; }
+        for (i32 i = col; i < this.len - 1; i++) {
+            this.data[i] = this.data[i + 1];
+        }
+        this.len--;
+        this.data[this.len] = 0;
+    }
+}
+
+EditorLine EditorLineCreate(str text) {
+    i32 cap = cast<i32>(text.len) + 32;
+    u8* buf = cast<u8*>(malloc(cast<usize>(cap)));
+    if (text.len > 0 && buf != null) {
+        memcpy(buf, text.ptr, text.len);
+    }
+    if (buf != null) {
+        buf[text.len] = 0;
+    }
+    return new EditorLine { data = buf, len = cast<i32>(text.len), cap = cap };
+}
+
+struct TextEditor {
+    public EditorLine* lines;
+    public i32 lineCount;
+    public i32 lineCap;
+    public i32 cursorLine;
+    public i32 cursorCol;
+    public i32 scrollLine;
+    public i32 scale;
+    public bool focused;
+
+    public void Free() {
+        for (i32 i = 0; i < this.lineCount; i++) {
+            if (this.lines[i].data != null) {
+                free(this.lines[i].data);
+            }
+        }
+        if (this.lines != null) {
+            free(this.lines);
+            this.lines = null;
+        }
+        this.lineCount = 0;
+        this.lineCap = 0;
+    }
+
+    public void EnsureLineCap(i32 needed) {
+        if (needed <= this.lineCap) { return; }
+        i32 newCap = this.lineCap < 16 ? 16 : this.lineCap * 2;
+        while (newCap < needed) { newCap *= 2; }
+        EditorLine* p = cast<EditorLine*>(realloc(this.lines, cast<usize>(newCap) * sizeof(EditorLine)));
+        if (p == null) { return; }
+        this.lines = p;
+        this.lineCap = newCap;
+    }
+
+    public void LoadText(str text) {
+        for (i32 i = 0; i < this.lineCount; i++) {
+            if (this.lines[i].data != null) {
+                free(this.lines[i].data);
+            }
+        }
+        this.lineCount = 0;
+        this.cursorLine = 0;
+        this.cursorCol = 0;
+        this.scrollLine = 0;
+
+        usize start = 0;
+        for (usize i = 0; i <= text.len; i++) {
+            if (i == text.len || text[i] == 10) {
+                usize end = i;
+                if (end > start && text[end - 1] == 13) { end--; }
+                this.EnsureLineCap(this.lineCount + 1);
+                this.lines[this.lineCount] = EditorLineCreate(text[start..end]);
+                this.lineCount++;
+                start = i + 1;
+            }
+        }
+        if (this.lineCount == 0) {
+            this.EnsureLineCap(1);
+            this.lines[0] = EditorLineCreate("");
+            this.lineCount = 1;
+        }
+    }
+
+    public void ClampCursor() {
+        if (this.cursorLine < 0) { this.cursorLine = 0; }
+        if (this.cursorLine >= this.lineCount) { this.cursorLine = this.lineCount - 1; }
+        i32 maxCol = this.lines[this.cursorLine].len;
+        if (this.cursorCol < 0) { this.cursorCol = 0; }
+        if (this.cursorCol > maxCol) { this.cursorCol = maxCol; }
+    }
+
+    public void InsertChar(u8 ch) {
+        this.ClampCursor();
+        this.lines[this.cursorLine].InsertAt(this.cursorCol, ch);
+        this.cursorCol++;
+    }
+
+    public void NewLine() {
+        this.ClampCursor();
+        this.EnsureLineCap(this.lineCount + 1);
+        EditorLine* cur = &this.lines[this.cursorLine];
+        i32 tailLen = cur.len - this.cursorCol;
+        EditorLine nextLine = EditorLineCreate(
+            tailLen > 0 ? cast<str>(cur.data[cast<usize>(this.cursorCol)..cast<usize>(cur.len)]) : ""
+        );
+        cur.len = this.cursorCol;
+        if (cur.data != null) { cur.data[cur.len] = 0; }
+
+        for (i32 i = this.lineCount; i > this.cursorLine + 1; i--) {
+            this.lines[i] = this.lines[i - 1];
+        }
+        this.lines[this.cursorLine + 1] = nextLine;
+        this.lineCount++;
+        this.cursorLine++;
+        this.cursorCol = 0;
+    }
+
+    public void Backspace() {
+        this.ClampCursor();
+        if (this.cursorCol > 0) {
+            this.lines[this.cursorLine].RemoveAt(this.cursorCol - 1);
+            this.cursorCol--;
+        } else if (this.cursorLine > 0) {
+            i32 prevIdx = this.cursorLine - 1;
+            EditorLine* prev = &this.lines[prevIdx];
+            EditorLine* cur = &this.lines[this.cursorLine];
+            i32 newCol = prev.len;
+            prev.EnsureCap(prev.len + cur.len + 1);
+            if (cur.len > 0) {
+                memcpy(prev.data + prev.len, cur.data, cast<usize>(cur.len));
+                prev.len += cur.len;
+            }
+            if (prev.data != null) { prev.data[prev.len] = 0; }
+            if (cur.data != null) { free(cur.data); }
+
+            for (i32 i = this.cursorLine; i < this.lineCount - 1; i++) {
+                this.lines[i] = this.lines[i + 1];
+            }
+            this.lineCount--;
+            this.cursorLine = prevIdx;
+            this.cursorCol = newCol;
+        }
+    }
+
+    public void Delete() {
+        this.ClampCursor();
+        EditorLine* cur = &this.lines[this.cursorLine];
+        if (this.cursorCol < cur.len) {
+            cur.RemoveAt(this.cursorCol);
+        } else if (this.cursorLine < this.lineCount - 1) {
+            EditorLine* nxt = &this.lines[this.cursorLine + 1];
+            cur.EnsureCap(cur.len + nxt.len + 1);
+            if (nxt.len > 0) {
+                memcpy(cur.data + cur.len, nxt.data, cast<usize>(nxt.len));
+                cur.len += nxt.len;
+            }
+            if (cur.data != null) { cur.data[cur.len] = 0; }
+            if (nxt.data != null) { free(nxt.data); }
+
+            for (i32 i = this.cursorLine + 1; i < this.lineCount - 1; i++) {
+                this.lines[i] = this.lines[i + 1];
+            }
+            this.lineCount--;
+        }
+    }
+
+    public void Update(UiContext* ui, i32 x, i32 y, i32 w, i32 h) {
+        i32 s = this.scale > 0 ? this.scale : 1;
+        i32 charW = 8 * s;
+        i32 lineH = 12 * s;
+        i32 gutterW = 48;
+        i32 statusH = 24;
+        i32 bodyH = h - statusH;
+        i32 visibleLines = bodyH / lineH;
+        if (visibleLines < 1) { visibleLines = 1; }
+
+        bool hover = ui.HitTest(x, y, w, h);
+        if (hover && ui.mousePressed) {
+            this.focused = true;
+            i32 relY = ui.mouseY - (y + 6);
+            i32 relX = ui.mouseX - (x + gutterW + 8);
+            if (relY >= 0 && relY < bodyH) {
+                i32 clickedLine = this.scrollLine + relY / lineH;
+                if (clickedLine >= this.lineCount) { clickedLine = this.lineCount - 1; }
+                if (clickedLine < 0) { clickedLine = 0; }
+                this.cursorLine = clickedLine;
+                i32 clickedCol = relX > 0 ? (relX + charW / 2) / charW : 0;
+                this.cursorCol = clickedCol;
+                this.ClampCursor();
+            }
+        }
+
+        if (hover && ui.wheel != 0) {
+            this.scrollLine -= ui.wheel * 3;
+            if (this.scrollLine < 0) { this.scrollLine = 0; }
+            if (this.scrollLine > this.lineCount - 1) { this.scrollLine = this.lineCount - 1; }
+        }
+
+        if (this.focused) {
+            for (i32 i = 0; i < ui.charCount; i++) {
+                i32 ch = ui.charQueue[i];
+                if (ch >= 32 && ch < 127) {
+                    this.InsertChar(cast<u8>(ch));
+                }
+            }
+            if (ui.keyTab) {
+                for (i32 t = 0; t < 4; t++) { this.InsertChar(32); }
+            }
+            if (ui.keyEnter) { this.NewLine(); }
+            if (ui.keyBackspace) { this.Backspace(); }
+            if (ui.keyDelete) { this.Delete(); }
+            if (ui.keyLeft) {
+                if (this.cursorCol > 0) {
+                    this.cursorCol--;
+                } else if (this.cursorLine > 0) {
+                    this.cursorLine--;
+                    this.cursorCol = this.lines[this.cursorLine].len;
+                }
+            }
+            if (ui.keyRight) {
+                if (this.cursorCol < this.lines[this.cursorLine].len) {
+                    this.cursorCol++;
+                } else if (this.cursorLine < this.lineCount - 1) {
+                    this.cursorLine++;
+                    this.cursorCol = 0;
+                }
+            }
+            if (ui.keyUp && this.cursorLine > 0) {
+                this.cursorLine--;
+                this.ClampCursor();
+            }
+            if (ui.keyDown && this.cursorLine < this.lineCount - 1) {
+                this.cursorLine++;
+                this.ClampCursor();
+            }
+            if (ui.keyHome) { this.cursorCol = 0; }
+            if (ui.keyEnd) { this.cursorCol = this.lines[this.cursorLine].len; }
+            if (ui.keyPageUp) {
+                this.cursorLine -= visibleLines;
+                this.ClampCursor();
+            }
+            if (ui.keyPageDown) {
+                this.cursorLine += visibleLines;
+                this.ClampCursor();
+            }
+
+            // Mantém cursor visível no scroll
+            if (this.cursorLine < this.scrollLine) {
+                this.scrollLine = this.cursorLine;
+            }
+            if (this.cursorLine >= this.scrollLine + visibleLines) {
+                this.scrollLine = this.cursorLine - visibleLines + 1;
+            }
+        }
+
+        // Renderiza fundo e gutter
+        ui.canvas.FillRect(x, y, w, bodyH, ui.theme.surface);
+        ui.canvas.FillRect(x, y, gutterW, bodyH, ui.theme.bg);
+        ui.canvas.DrawVLine(x + gutterW, y, bodyH, ui.theme.border);
+        ui.canvas.DrawRect(x, y, w, h, this.focused ? ui.theme.primary : ui.theme.border);
+
+        ui.canvas.SetClip(x + 1, y + 1, w - 2, bodyH - 2);
+        for (i32 row = 0; row < visibleLines; row++) {
+            i32 lineIdx = this.scrollLine + row;
+            if (lineIdx >= this.lineCount) { break; }
+            i32 ly = y + 6 + row * lineH;
+
+            if (lineIdx == this.cursorLine) {
+                ui.canvas.FillRect(x + gutterW + 1, ly - 2, w - gutterW - 2, lineH, ui.theme.surfaceHover);
+            }
+
+            // Número da linha
+            u8[16] numBuf;
+            snprintf(cast<char*>(&numBuf[0]), 16, "%3d", lineIdx + 1);
+            usize nlen = 0;
+            while (nlen < 15 && numBuf[nlen] != 0) { nlen++; }
+            Color numCol = (lineIdx == this.cursorLine) ? ui.theme.accent : ui.theme.textMuted;
+            ui.canvas.DrawText(x + 8, ly, cast<str>(numBuf[0..nlen]), numCol, s);
+
+            // Conteúdo da linha
+            EditorLine ln = this.lines[lineIdx];
+            if (ln.len > 0) {
+                str lineStr = cast<str>(ln.data[0..cast<usize>(ln.len)]);
+                ui.canvas.DrawText(x + gutterW + 8, ly, lineStr, ui.theme.text, s);
+            }
+
+            // Cursor
+            if (this.focused && lineIdx == this.cursorLine) {
+                i32 cx = x + gutterW + 8 + this.cursorCol * charW;
+                ui.canvas.FillRect(cx, ly - 1, 2, lineH - 2, ui.theme.accent);
+            }
+        }
+        ui.canvas.ResetClip();
+
+        // Barra de status
+        i32 sy = y + bodyH;
+        ui.canvas.FillRect(x, sy, w, statusH, ui.theme.surfaceActive);
+        ui.canvas.DrawHLine(x, sy, w, ui.theme.border);
+        u8[64] statusBuf;
+        snprintf(cast<char*>(&statusBuf[0]), 64, "Ln %d, Col %d  |  %d linhas",
+                 this.cursorLine + 1, this.cursorCol + 1, this.lineCount);
+        usize slen = 0;
+        while (slen < 63 && statusBuf[slen] != 0) { slen++; }
+        ui.canvas.DrawText(x + 10, sy + 8, cast<str>(statusBuf[0..slen]), ui.theme.text, 1);
+    }
+}
+
+TextEditor TextEditorCreate() {
+    TextEditor ed = new TextEditor {
+        lines = null,
+        lineCount = 0,
+        lineCap = 0,
+        cursorLine = 0,
+        cursorCol = 0,
+        scrollLine = 0,
+        scale = 1,
+        focused = true
+    };
+    ed.LoadText("");
+    return ed;
+}

@@ -1,0 +1,7 @@
+// std/gfx.nn - Biblioteca gráfica 2D e motor de janela da linguagem nn
+import "gfx/color.nn";
+import "gfx/font.nn";
+import "gfx/canvas.nn";
+import "gfx/window.nn";
+import "gfx/gpu.nn";
+import "gfx/game.nn";

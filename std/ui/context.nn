@@ -1,0 +1,284 @@
+// std/ui/context.nn - Contexto de UI immediate-mode, layout stack e estado de interação
+import "../core.nn";
+import "../gfx/color.nn";
+import "../gfx/canvas.nn";
+import "../gfx/window.nn";
+import "theme.nn";
+
+const i32 LAYOUT_COL = 0;
+const i32 LAYOUT_ROW = 1;
+
+struct LayoutNode {
+    public i32 kind;
+    public i32 x;
+    public i32 y;
+    public i32 w;
+    public i32 h;
+    public i32 cursorX;
+    public i32 cursorY;
+    public i32 maxLine;
+    public i32 gap;
+    public i32 padding;
+}
+
+struct UiContext {
+    public Canvas* canvas;
+    public Theme theme;
+
+    public i32 mouseX;
+    public i32 mouseY;
+    public bool mouseDown;
+    public bool mousePressed;
+    public bool mouseReleased;
+    public i32 wheel;
+
+    public i32 hotId;
+    public i32 activeId;
+    public i32 focusId;
+    public i32 nextId;
+
+    public i32[16] charQueue;
+    public i32 charCount;
+    public bool keyBackspace;
+    public bool keyDelete;
+    public bool keyLeft;
+    public bool keyRight;
+    public bool keyUp;
+    public bool keyDown;
+    public bool keyHome;
+    public bool keyEnd;
+    public bool keyEnter;
+    public bool keyTab;
+    public bool keyPageUp;
+    public bool keyPageDown;
+
+    public LayoutNode[16] stack;
+    public i32 stackDepth;
+
+    public void BeginFrame(Window* win) {
+        this.mouseX = win.MouseX();
+        this.mouseY = win.MouseY();
+        this.mouseDown = win.IsMouseDown(MOUSE_LEFT);
+        this.mousePressed = win.IsMousePressed(MOUSE_LEFT);
+        this.mouseReleased = win.IsMouseReleased(MOUSE_LEFT);
+        this.wheel = win.MouseWheel();
+
+        this.charCount = 0;
+        while (this.charCount < 16) {
+            i32 ch = win.PopChar();
+            if (ch == 0) { break; }
+            this.charQueue[this.charCount] = ch;
+            this.charCount++;
+        }
+
+        this.keyBackspace = win.IsKeyPressed(KEY_BACKSPACE);
+        this.keyDelete    = win.IsKeyPressed(KEY_DELETE);
+        this.keyLeft      = win.IsKeyPressed(KEY_LEFT);
+        this.keyRight     = win.IsKeyPressed(KEY_RIGHT);
+        this.keyUp        = win.IsKeyPressed(KEY_UP);
+        this.keyDown      = win.IsKeyPressed(KEY_DOWN);
+        this.keyHome      = win.IsKeyPressed(KEY_HOME);
+        this.keyEnd       = win.IsKeyPressed(KEY_END);
+        this.keyEnter     = win.IsKeyPressed(KEY_ENTER);
+        this.keyTab       = win.IsKeyPressed(KEY_TAB);
+        this.keyPageUp    = win.IsKeyPressed(KEY_PAGE_UP);
+        this.keyPageDown  = win.IsKeyPressed(KEY_PAGE_DOWN);
+
+        this.BeginFrameCommon();
+    }
+
+    public void BeginFrameHeadless(i32 mx, i32 my, bool down, bool pressed, bool released) {
+        this.mouseX = mx;
+        this.mouseY = my;
+        this.mouseDown = down;
+        this.mousePressed = pressed;
+        this.mouseReleased = released;
+        this.wheel = 0;
+        this.charCount = 0;
+        this.keyBackspace = false;
+        this.keyDelete = false;
+        this.keyLeft = false;
+        this.keyRight = false;
+        this.keyUp = false;
+        this.keyDown = false;
+        this.keyHome = false;
+        this.keyEnd = false;
+        this.keyEnter = false;
+        this.keyTab = false;
+        this.keyPageUp = false;
+        this.keyPageDown = false;
+        this.BeginFrameCommon();
+    }
+
+    public void BeginFrameCommon() {
+        this.hotId = 0;
+        this.nextId = 1;
+        this.canvas.Clear(this.theme.bg);
+        this.canvas.ResetClip();
+
+        this.stackDepth = 1;
+        this.stack[0] = new LayoutNode {
+            kind = LAYOUT_COL,
+            x = 0,
+            y = 0,
+            w = this.canvas.width,
+            h = this.canvas.height,
+            cursorX = 0,
+            cursorY = 0,
+            maxLine = 0,
+            gap = 8,
+            padding = 0
+        };
+    }
+
+    public void EndFrame() {
+        if (!this.mouseDown) {
+            this.activeId = 0;
+        }
+        this.stackDepth = 0;
+    }
+
+    public i32 NextId() {
+        i32 id = this.nextId;
+        this.nextId++;
+        return id;
+    }
+
+    public bool HitTest(i32 x, i32 y, i32 w, i32 h) {
+        return this.mouseX >= x && this.mouseX < x + w &&
+               this.mouseY >= y && this.mouseY < y + h;
+    }
+
+    public void BeginLayout(i32 kind, i32 gap, i32 padding, i32 w, i32 h) {
+        if (this.stackDepth >= 16) { return; }
+        LayoutNode* parent = &this.stack[this.stackDepth - 1];
+        i32 bx = parent.cursorX + padding;
+        i32 by = parent.cursorY + padding;
+        i32 bw = w > 0 ? w : (parent.w - (parent.cursorX - parent.x) - padding * 2);
+        i32 bh = h > 0 ? h : (parent.h - (parent.cursorY - parent.y) - padding * 2);
+
+        this.stack[this.stackDepth] = new LayoutNode {
+            kind = kind,
+            x = parent.cursorX,
+            y = parent.cursorY,
+            w = bw,
+            h = bh,
+            cursorX = bx,
+            cursorY = by,
+            maxLine = 0,
+            gap = gap,
+            padding = padding
+        };
+        this.stackDepth++;
+    }
+
+    public void BeginColumn(i32 gap, i32 padding) {
+        this.BeginLayout(LAYOUT_COL, gap, padding, 0, 0);
+    }
+
+    public void BeginRow(i32 gap, i32 padding) {
+        this.BeginLayout(LAYOUT_ROW, gap, padding, 0, 0);
+    }
+
+    public void EndLayout() {
+        if (this.stackDepth <= 1) { return; }
+        LayoutNode child = this.stack[this.stackDepth - 1];
+        this.stackDepth--;
+        LayoutNode* parent = &this.stack[this.stackDepth - 1];
+
+        i32 usedW = (child.kind == LAYOUT_ROW)
+            ? (child.cursorX - child.x + child.padding)
+            : (child.maxLine + child.padding * 2);
+        i32 usedH = (child.kind == LAYOUT_COL)
+            ? (child.cursorY - child.y + child.padding)
+            : (child.maxLine + child.padding * 2);
+
+        if (parent.kind == LAYOUT_COL) {
+            parent.cursorY += usedH + parent.gap;
+            if (usedW > parent.maxLine) { parent.maxLine = usedW; }
+        } else {
+            parent.cursorX += usedW + parent.gap;
+            if (usedH > parent.maxLine) { parent.maxLine = usedH; }
+        }
+    }
+
+    public void AllocBox(i32 w, i32 h, i32* outX, i32* outY) {
+        LayoutNode* cur = &this.stack[this.stackDepth - 1];
+        *outX = cur.cursorX;
+        *outY = cur.cursorY;
+        if (cur.kind == LAYOUT_COL) {
+            cur.cursorY += h + cur.gap;
+            if (w > cur.maxLine) { cur.maxLine = w; }
+        } else {
+            cur.cursorX += w + cur.gap;
+            if (h > cur.maxLine) { cur.maxLine = h; }
+        }
+    }
+
+    public void BeginCard(str title, i32 w, i32 h) {
+        LayoutNode* parent = &this.stack[this.stackDepth - 1];
+        i32 cx = parent.cursorX;
+        i32 cy = parent.cursorY;
+        i32 cw = w > 0 ? w : (parent.w - parent.padding * 2);
+        i32 ch = h > 0 ? h : 180;
+
+        this.canvas.FillRoundedRect(cx, cy, cw, ch, this.theme.radius, this.theme.surface);
+        this.canvas.DrawRoundedRect(cx, cy, cw, ch, this.theme.radius, this.theme.border);
+
+        i32 topOffset = 12;
+        if (title.len > 0) {
+            this.canvas.DrawText(cx + 14, cy + 12, title, this.theme.textMuted, this.theme.fontScale);
+            this.canvas.DrawHLine(cx + 12, cy + 28, cw - 24, this.theme.border);
+            topOffset = 38;
+        }
+
+        if (this.stackDepth < 16) {
+            this.stack[this.stackDepth] = new LayoutNode {
+                kind = LAYOUT_COL,
+                x = cx,
+                y = cy,
+                w = cw,
+                h = ch,
+                cursorX = cx + 14,
+                cursorY = cy + topOffset,
+                maxLine = 0,
+                gap = 8,
+                padding = 14
+            };
+            this.stackDepth++;
+        }
+    }
+
+    public void EndCard() {
+        if (this.stackDepth <= 1) { return; }
+        LayoutNode card = this.stack[this.stackDepth - 1];
+        this.stackDepth--;
+        LayoutNode* parent = &this.stack[this.stackDepth - 1];
+        if (parent.kind == LAYOUT_COL) {
+            parent.cursorY += card.h + parent.gap;
+            if (card.w > parent.maxLine) { parent.maxLine = card.w; }
+        } else {
+            parent.cursorX += card.w + parent.gap;
+            if (card.h > parent.maxLine) { parent.maxLine = card.h; }
+        }
+    }
+}
+
+UiContext UiCreate(Canvas* canvas, Theme theme) {
+    return new UiContext {
+        canvas = canvas,
+        theme = theme,
+        mouseX = 0,
+        mouseY = 0,
+        mouseDown = false,
+        mousePressed = false,
+        mouseReleased = false,
+        wheel = 0,
+        hotId = 0,
+        activeId = 0,
+        focusId = 0,
+        nextId = 1,
+        charCount = 0,
+        stackDepth = 0
+    };
+}

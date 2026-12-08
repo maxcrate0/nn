@@ -1,0 +1,397 @@
+// std/gfx/canvas.nn - Framebuffer 2D em memória com clipping, alpha-blending, primitivas e texto
+import "../core.nn";
+import "../math.nn";
+import "color.nn";
+import "font.nn";
+
+extern void* fopen(char* path, char* mode);
+extern usize fwrite(void* ptr, usize size, usize nmemb, void* stream);
+extern int fprintf(void* stream, char* fmt, ...);
+extern int fclose(void* stream);
+
+struct Canvas {
+    public i32 width;
+    public i32 height;
+    public u32* pixels;
+    public i32 clipX;
+    public i32 clipY;
+    public i32 clipW;
+    public i32 clipH;
+
+    public void ResetClip() {
+        this.clipX = 0;
+        this.clipY = 0;
+        this.clipW = this.width;
+        this.clipH = this.height;
+    }
+
+    public void SetClip(i32 x, i32 y, i32 w, i32 h) {
+        i32 x0 = x < 0 ? 0 : x;
+        i32 y0 = y < 0 ? 0 : y;
+        i32 x1 = x + w;
+        i32 y1 = y + h;
+        if (x1 > this.width) { x1 = this.width; }
+        if (y1 > this.height) { y1 = this.height; }
+        this.clipX = x0;
+        this.clipY = y0;
+        this.clipW = x1 > x0 ? (x1 - x0) : 0;
+        this.clipH = y1 > y0 ? (y1 - y0) : 0;
+    }
+
+    public void Free() {
+        if (this.pixels != null) {
+            free(this.pixels);
+            this.pixels = null;
+        }
+        this.width = 0;
+        this.height = 0;
+    }
+
+    public void Resize(i32 newW, i32 newH) {
+        if (newW < 1) { newW = 1; }
+        if (newH < 1) { newH = 1; }
+        if (newW == this.width && newH == this.height) {
+            return;
+        }
+        usize bytes = cast<usize>(newW) * cast<usize>(newH) * sizeof(u32);
+        u32* buf = cast<u32*>(realloc(this.pixels, bytes));
+        if (buf == null) {
+            return;
+        }
+        this.pixels = buf;
+        this.width = newW;
+        this.height = newH;
+        this.ResetClip();
+    }
+
+    public void Clear(Color c) {
+        i32 count = this.width * this.height;
+        u32 val = c.argb;
+        for (i32 i = 0; i < count; i++) {
+            this.pixels[i] = val;
+        }
+    }
+
+    public void SetPixel(i32 x, i32 y, Color c) {
+        if (x < this.clipX || y < this.clipY || x >= this.clipX + this.clipW || y >= this.clipY + this.clipH) {
+            return;
+        }
+        i32 idx = y * this.width + x;
+        u8 a = c.A();
+        if (a == 255) {
+            this.pixels[idx] = c.argb;
+        } else if (a > 0) {
+            this.pixels[idx] = BlendArgb(this.pixels[idx], c.argb);
+        }
+    }
+
+    public Color GetPixel(i32 x, i32 y) {
+        if (x < 0 || y < 0 || x >= this.width || y >= this.height) {
+            return ColorBlack();
+        }
+        return ColorHex(this.pixels[y * this.width + x]);
+    }
+
+    public void DrawHLine(i32 x, i32 y, i32 len, Color c) {
+        if (len <= 0 || y < this.clipY || y >= this.clipY + this.clipH) {
+            return;
+        }
+        i32 x0 = x < this.clipX ? this.clipX : x;
+        i32 x1 = x + len;
+        i32 maxX = this.clipX + this.clipW;
+        if (x1 > maxX) { x1 = maxX; }
+        if (x0 >= x1) { return; }
+
+        i32 row = y * this.width;
+        u8 a = c.A();
+        if (a == 255) {
+            for (i32 i = x0; i < x1; i++) {
+                this.pixels[row + i] = c.argb;
+            }
+        } else if (a > 0) {
+            for (i32 i = x0; i < x1; i++) {
+                this.pixels[row + i] = BlendArgb(this.pixels[row + i], c.argb);
+            }
+        }
+    }
+
+    public void DrawVLine(i32 x, i32 y, i32 len, Color c) {
+        if (len <= 0 || x < this.clipX || x >= this.clipX + this.clipW) {
+            return;
+        }
+        i32 y0 = y < this.clipY ? this.clipY : y;
+        i32 y1 = y + len;
+        i32 maxY = this.clipY + this.clipH;
+        if (y1 > maxY) { y1 = maxY; }
+        for (i32 py = y0; py < y1; py++) {
+            this.SetPixel(x, py, c);
+        }
+    }
+
+    public void FillRect(i32 x, i32 y, i32 w, i32 h, Color c) {
+        if (w <= 0 || h <= 0) { return; }
+        i32 y0 = y < this.clipY ? this.clipY : y;
+        i32 y1 = y + h;
+        i32 maxY = this.clipY + this.clipH;
+        if (y1 > maxY) { y1 = maxY; }
+        for (i32 py = y0; py < y1; py++) {
+            this.DrawHLine(x, py, w, c);
+        }
+    }
+
+    public void FillRectGradientV(i32 x, i32 y, i32 w, i32 h, Color top, Color bottom) {
+        if (w <= 0 || h <= 0) { return; }
+        for (i32 i = 0; i < h; i++) {
+            f32 t = h > 1 ? cast<f32>(i) / cast<f32>(h - 1) : 0.0f;
+            this.DrawHLine(x, y + i, w, ColorLerp(top, bottom, t));
+        }
+    }
+
+    public void DrawRect(i32 x, i32 y, i32 w, i32 h, Color c) {
+        if (w <= 0 || h <= 0) { return; }
+        this.DrawHLine(x, y, w, c);
+        this.DrawHLine(x, y + h - 1, w, c);
+        this.DrawVLine(x, y, h, c);
+        this.DrawVLine(x + w - 1, y, h, c);
+    }
+
+    public void FillRoundedRect(i32 x, i32 y, i32 w, i32 h, i32 r, Color c) {
+        if (w <= 0 || h <= 0) { return; }
+        if (r <= 0) {
+            this.FillRect(x, y, w, h, c);
+            return;
+        }
+        i32 maxR = (w < h ? w : h) / 2;
+        if (r > maxR) { r = maxR; }
+
+        // Corpo central
+        this.FillRect(x + r, y, w - 2 * r, h, c);
+        this.FillRect(x, y + r, r, h - 2 * r, c);
+        this.FillRect(x + w - r, y + r, r, h - 2 * r, c);
+
+        // 4 cantos arredondados
+        i32 r2 = r * r;
+        for (i32 dy = 0; dy < r; dy++) {
+            for (i32 dx = 0; dx < r; dx++) {
+                i32 dist2 = (r - 1 - dx) * (r - 1 - dx) + (r - 1 - dy) * (r - 1 - dy);
+                if (dist2 <= r2) {
+                    this.SetPixel(x + dx, y + dy, c);
+                    this.SetPixel(x + w - 1 - dx, y + dy, c);
+                    this.SetPixel(x + dx, y + h - 1 - dy, c);
+                    this.SetPixel(x + w - 1 - dx, y + h - 1 - dy, c);
+                }
+            }
+        }
+    }
+
+    public void DrawRoundedRect(i32 x, i32 y, i32 w, i32 h, i32 r, Color c) {
+        if (w <= 0 || h <= 0) { return; }
+        if (r <= 0) {
+            this.DrawRect(x, y, w, h, c);
+            return;
+        }
+        i32 maxR = (w < h ? w : h) / 2;
+        if (r > maxR) { r = maxR; }
+
+        this.DrawHLine(x + r, y, w - 2 * r, c);
+        this.DrawHLine(x + r, y + h - 1, w - 2 * r, c);
+        this.DrawVLine(x, y + r, h - 2 * r, c);
+        this.DrawVLine(x + w - 1, y + r, h - 2 * r, c);
+
+        i32 cx0 = x + r;
+        i32 cx1 = x + w - 1 - r;
+        i32 cy0 = y + r;
+        i32 cy1 = y + h - 1 - r;
+
+        i32 px = r;
+        i32 py = 0;
+        i32 err = 1 - r;
+        while (px >= py) {
+            this.SetPixel(cx0 - px, cy0 - py, c);
+            this.SetPixel(cx0 - py, cy0 - px, c);
+            this.SetPixel(cx1 + px, cy0 - py, c);
+            this.SetPixel(cx1 + py, cy0 - px, c);
+            this.SetPixel(cx0 - px, cy1 + py, c);
+            this.SetPixel(cx0 - py, cy1 + px, c);
+            this.SetPixel(cx1 + px, cy1 + py, c);
+            this.SetPixel(cx1 + py, cy1 + px, c);
+            py++;
+            if (err < 0) {
+                err += 2 * py + 1;
+            } else {
+                px--;
+                err += 2 * (py - px) + 1;
+            }
+        }
+    }
+
+    public void DrawLine(i32 x0, i32 y0, i32 x1, i32 y1, Color c) {
+        i32 dx = Abs(x1 - x0);
+        i32 sx = x0 < x1 ? 1 : -1;
+        i32 dy = -Abs(y1 - y0);
+        i32 sy = y0 < y1 ? 1 : -1;
+        i32 err = dx + dy;
+        while (true) {
+            this.SetPixel(x0, y0, c);
+            if (x0 == x1 && y0 == y1) { break; }
+            i32 e2 = 2 * err;
+            if (e2 >= dy) {
+                err += dy;
+                x0 += sx;
+            }
+            if (e2 <= dx) {
+                err += dx;
+                y0 += sy;
+            }
+        }
+    }
+
+    public void FillCircle(i32 cx, i32 cy, i32 r, Color c) {
+        if (r <= 0) { return; }
+        i32 r2 = r * r;
+        for (i32 dy = -r; dy <= r; dy++) {
+            i32 dxMax = cast<i32>(Sqrt(cast<f64>(r2 - dy * dy)));
+            this.DrawHLine(cx - dxMax, cy + dy, dxMax * 2 + 1, c);
+        }
+    }
+
+    public void DrawCircle(i32 cx, i32 cy, i32 r, Color c) {
+        if (r <= 0) { return; }
+        i32 x = r;
+        i32 y = 0;
+        i32 err = 1 - r;
+        while (x >= y) {
+            this.SetPixel(cx + x, cy + y, c);
+            this.SetPixel(cx + y, cy + x, c);
+            this.SetPixel(cx - y, cy + x, c);
+            this.SetPixel(cx - x, cy + y, c);
+            this.SetPixel(cx - x, cy - y, c);
+            this.SetPixel(cx - y, cy - x, c);
+            this.SetPixel(cx + y, cy - x, c);
+            this.SetPixel(cx + x, cy - y, c);
+            y++;
+            if (err < 0) {
+                err += 2 * y + 1;
+            } else {
+                x--;
+                err += 2 * (y - x) + 1;
+            }
+        }
+    }
+
+    public void DrawTriangle(i32 x0, i32 y0, i32 x1, i32 y1, i32 x2, i32 y2, Color c) {
+        this.DrawLine(x0, y0, x1, y1, c);
+        this.DrawLine(x1, y1, x2, y2, c);
+        this.DrawLine(x2, y2, x0, y0, c);
+    }
+
+    public void FillTriangle(i32 x0, i32 y0, i32 x1, i32 y1, i32 x2, i32 y2, Color c) {
+        // Ordena vértices por Y
+        if (y0 > y1) { i32 tx = x0; i32 ty = y0; x0 = x1; y0 = y1; x1 = tx; y1 = ty; }
+        if (y1 > y2) { i32 tx = x1; i32 ty = y1; x1 = x2; y1 = y2; x2 = tx; y2 = ty; }
+        if (y0 > y1) { i32 tx = x0; i32 ty = y0; x0 = x1; y0 = y1; x1 = tx; y1 = ty; }
+
+        if (y0 == y2) { return; }
+        for (i32 y = y0; y <= y2; y++) {
+            bool secondHalf = y > y1 || y1 == y0;
+            i32 segH = secondHalf ? (y2 - y1) : (y1 - y0);
+            if (segH == 0) { continue; }
+            f32 alpha = cast<f32>(y - y0) / cast<f32>(y2 - y0);
+            f32 beta = secondHalf
+                ? cast<f32>(y - y1) / cast<f32>(segH)
+                : cast<f32>(y - y0) / cast<f32>(segH);
+            i32 ax = x0 + cast<i32>(cast<f32>(x2 - x0) * alpha);
+            i32 bx = secondHalf
+                ? (x1 + cast<i32>(cast<f32>(x2 - x1) * beta))
+                : (x0 + cast<i32>(cast<f32>(x1 - x0) * beta));
+            if (ax > bx) { i32 tmp = ax; ax = bx; bx = tmp; }
+            this.DrawHLine(ax, y, bx - ax + 1, c);
+        }
+    }
+
+    public void DrawChar(i32 x, i32 y, u8 ch, Color c, i32 scale) {
+        if (scale < 1) { scale = 1; }
+        u64 glyph = FontGetGlyph(ch);
+        for (i32 row = 0; row < 8; row++) {
+            u64 bits = (glyph >> cast<u64>((7 - row) * 8)) & 0xFF;
+            for (i32 col = 0; col < 8; col++) {
+                if (((bits >> cast<u64>(7 - col)) & 1) != 0) {
+                    if (scale == 1) {
+                        this.SetPixel(x + col, y + row, c);
+                    } else {
+                        this.FillRect(x + col * scale, y + row * scale, scale, scale, c);
+                    }
+                }
+            }
+        }
+    }
+
+    public void DrawText(i32 x, i32 y, str text, Color c, i32 scale) {
+        if (scale < 1) { scale = 1; }
+        i32 cx = x;
+        i32 cy = y;
+        i32 stepX = 8 * scale;
+        i32 stepY = 10 * scale;
+        for (usize i = 0; i < text.len; i++) {
+            u8 ch = text[i];
+            if (ch == 10) { // '\n'
+                cx = x;
+                cy += stepY;
+            } else {
+                this.DrawChar(cx, cy, ch, c, scale);
+                cx += stepX;
+            }
+        }
+    }
+
+    public bool SavePPM(str path) {
+        // Copia path para buffer NUL-terminated
+        char* cpath = cast<char*>(malloc(path.len + 1));
+        if (cpath == null) { return false; }
+        defer free(cpath);
+        memcpy(cpath, path.ptr, path.len);
+        cpath[path.len] = cast<char>(0);
+
+        void* f = fopen(cpath, "wb");
+        if (f == null) { return false; }
+        defer fclose(f);
+
+        fprintf(f, "P6\n%d %d\n255\n", this.width, this.height);
+        u8[3] rgb;
+        i32 total = this.width * this.height;
+        for (i32 i = 0; i < total; i++) {
+            u32 p = this.pixels[i];
+            rgb[0] = cast<u8>((p >> 16) & 0xFF);
+            rgb[1] = cast<u8>((p >> 8) & 0xFF);
+            rgb[2] = cast<u8>(p & 0xFF);
+            fwrite(&rgb[0], 1, 3, f);
+        }
+        return true;
+    }
+}
+
+Canvas CanvasCreate(i32 width, i32 height) {
+    if (width < 1) { width = 1; }
+    if (height < 1) { height = 1; }
+    usize bytes = cast<usize>(width) * cast<usize>(height) * sizeof(u32);
+    u32* buf = cast<u32*>(calloc(1, bytes));
+    return new Canvas {
+        width = width,
+        height = height,
+        pixels = buf,
+        clipX = 0,
+        clipY = 0,
+        clipW = width,
+        clipH = height
+    };
+}
+
+i32 MeasureTextWidth(str text, i32 scale) {
+    if (scale < 1) { scale = 1; }
+    return cast<i32>(text.len) * 8 * scale;
+}
+
+i32 MeasureTextHeight(i32 scale) {
+    if (scale < 1) { scale = 1; }
+    return 8 * scale;
+}

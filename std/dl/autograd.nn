@@ -1,0 +1,260 @@
+// ============================================================================
+// Autograd (Diferenciacao Automatica em Modo Reverso)
+// ============================================================================
+import "matrix.nn";
+
+const int OP_LEAF     = 0;
+const int OP_ADD      = 1;
+const int OP_SUB      = 2;
+const int OP_MUL_ELEM = 3;
+const int OP_MATMUL   = 4;
+const int OP_RELU     = 5;
+const int OP_SIGMOID  = 6;
+const int OP_SUM      = 7;
+const int OP_MSE      = 8;
+
+struct Tensor {
+    public Matrix data;
+    public Matrix grad;
+    public int op;
+    public Tensor* a;
+    public Tensor* b;
+    public bool requiresGrad;
+    public bool isParam;
+}
+
+struct Tape {
+    public Tensor** nodes;
+    public usize count;
+    public usize capacity;
+}
+
+Tape NewTape() {
+    usize cap = 64;
+    Tensor** arr = cast<Tensor**>(malloc(sizeof(Tensor*) * cap));
+    if (arr == null) {
+        throw new Error { message = "Out of memory in NewTape", code = 2 };
+    }
+    return new Tape { nodes = arr, count = 0, capacity = cap };
+}
+
+void TapePush(Tape* t, Tensor* node) {
+    if (t->count >= t->capacity) {
+        usize newCap = t->capacity * 2;
+        Tensor** next = cast<Tensor**>(realloc(t->nodes, sizeof(Tensor*) * newCap));
+        if (next == null) {
+            throw new Error { message = "Out of memory growing Tape", code = 2 };
+        }
+        t->nodes = next;
+        t->capacity = newCap;
+    }
+    t->nodes[t->count] = node;
+    t->count++;
+}
+
+Tensor* AllocTensor(Tape* t, Matrix data, int op, Tensor* a, Tensor* b, bool reqGrad, bool isParam) {
+    Tensor* node = cast<Tensor*>(malloc(sizeof(Tensor)));
+    if (node == null) {
+        throw new Error { message = "Out of memory in AllocTensor", code = 2 };
+    }
+    node->data = data;
+    node->grad = MatZeros(data.rows, data.cols);
+    node->op = op;
+    node->a = a;
+    node->b = b;
+    node->requiresGrad = reqGrad;
+    node->isParam = isParam;
+    TapePush(t, node);
+    return node;
+}
+
+Tensor* TapeParam(Tape* t, Matrix m) {
+    return AllocTensor(t, m, OP_LEAF, null, null, true, true);
+}
+
+Tensor* TapeConst(Tape* t, Matrix m) {
+    return AllocTensor(t, m, OP_LEAF, null, null, false, false);
+}
+
+void TapeStepReset(Tape* t) {
+    usize keep = 0;
+    for (usize i = 0; i < t->count; i++) {
+        Tensor* n = t->nodes[i];
+        if (n->isParam) {
+            n->grad.Fill(0.0f);
+            t->nodes[keep] = n;
+            keep++;
+        } else {
+            n->data.Free();
+            n->grad.Free();
+            free(n);
+        }
+    }
+    t->count = keep;
+}
+
+void TapeFree(Tape* t) {
+    for (usize i = 0; i < t->count; i++) {
+        Tensor* n = t->nodes[i];
+        n->data.Free();
+        n->grad.Free();
+        free(n);
+    }
+    if (t->nodes != null) {
+        free(t->nodes);
+        t->nodes = null;
+    }
+    t->count = 0;
+    t->capacity = 0;
+}
+
+Tensor* AgAdd(Tape* t, Tensor* a, Tensor* b) {
+    Matrix out = MatAdd(a->data, b->data);
+    return AllocTensor(t, out, OP_ADD, a, b, a->requiresGrad || b->requiresGrad, false);
+}
+
+Tensor* AgSub(Tape* t, Tensor* a, Tensor* b) {
+    Matrix out = MatSub(a->data, b->data);
+    return AllocTensor(t, out, OP_SUB, a, b, a->requiresGrad || b->requiresGrad, false);
+}
+
+Tensor* AgMulElem(Tape* t, Tensor* a, Tensor* b) {
+    Matrix out = MatMulElem(a->data, b->data);
+    return AllocTensor(t, out, OP_MUL_ELEM, a, b, a->requiresGrad || b->requiresGrad, false);
+}
+
+Tensor* AgMatMul(Tape* t, Tensor* a, Tensor* b) {
+    Matrix out = MatMul(a->data, b->data);
+    return AllocTensor(t, out, OP_MATMUL, a, b, a->requiresGrad || b->requiresGrad, false);
+}
+
+Tensor* AgReLU(Tape* t, Tensor* a) {
+    Matrix out = MatReLU(a->data);
+    return AllocTensor(t, out, OP_RELU, a, null, a->requiresGrad, false);
+}
+
+Tensor* AgSigmoid(Tape* t, Tensor* a) {
+    Matrix out = MatSigmoid(a->data);
+    return AllocTensor(t, out, OP_SIGMOID, a, null, a->requiresGrad, false);
+}
+
+Tensor* AgSum(Tape* t, Tensor* a) {
+    Matrix out = MatZeros(1, 1);
+    out.data[0] = MatSum(a->data);
+    return AllocTensor(t, out, OP_SUM, a, null, a->requiresGrad, false);
+}
+
+Tensor* AgMSELoss(Tape* t, Tensor* pred, Tensor* target) {
+    if (pred->data.rows != target->data.rows || pred->data.cols != target->data.cols) {
+        throw new Error { message = "AgMSELoss: dimension mismatch", code = 3 };
+    }
+    usize n = pred->data.rows * pred->data.cols;
+    f32 acc = 0.0f;
+    for (usize i = 0; i < n; i++) {
+        f32 d = pred->data.data[i] - target->data.data[i];
+        acc += d * d;
+    }
+    Matrix out = MatZeros(1, 1);
+    out.data[0] = acc / cast<f32>(n);
+    return AllocTensor(t, out, OP_MSE, pred, target, pred->requiresGrad, false);
+}
+
+void Backward(Tape* t, Tensor* loss) {
+    if (loss->data.rows != 1 || loss->data.cols != 1) {
+        throw new Error { message = "Backward expects scalar (1x1) loss tensor", code = 3 };
+    }
+    loss->grad.Fill(1.0f);
+
+    for (isize idx = cast<isize>(t->count) - 1; idx >= 0; idx--) {
+        Tensor* out = t->nodes[idx];
+        if (!out->requiresGrad || out->op == OP_LEAF) {
+            continue;
+        }
+
+        if (out->op == OP_ADD) {
+            if (out->a->requiresGrad) {
+                MatAddInPlace(out->a->grad, out->grad);
+            }
+            if (out->b->requiresGrad) {
+                MatAddInPlace(out->b->grad, out->grad);
+            }
+        } else if (out->op == OP_SUB) {
+            usize n = out->grad.rows * out->grad.cols;
+            if (out->a->requiresGrad) {
+                MatAddInPlace(out->a->grad, out->grad);
+            }
+            if (out->b->requiresGrad) {
+                for (usize i = 0; i < n; i++) {
+                    out->b->grad.data[i] -= out->grad.data[i];
+                }
+            }
+        } else if (out->op == OP_MUL_ELEM) {
+            usize n = out->grad.rows * out->grad.cols;
+            if (out->a->requiresGrad) {
+                for (usize i = 0; i < n; i++) {
+                    out->a->grad.data[i] += out->grad.data[i] * out->b->data.data[i];
+                }
+            }
+            if (out->b->requiresGrad) {
+                for (usize i = 0; i < n; i++) {
+                    out->b->grad.data[i] += out->grad.data[i] * out->a->data.data[i];
+                }
+            }
+        } else if (out->op == OP_MATMUL) {
+            if (out->a->requiresGrad) {
+                Matrix bT = MatTranspose(out->b->data);
+                defer bT.Free();
+                Matrix da = MatMul(out->grad, bT);
+                defer da.Free();
+                MatAddInPlace(out->a->grad, da);
+            }
+            if (out->b->requiresGrad) {
+                Matrix aT = MatTranspose(out->a->data);
+                defer aT.Free();
+                Matrix db = MatMul(aT, out->grad);
+                defer db.Free();
+                MatAddInPlace(out->b->grad, db);
+            }
+        } else if (out->op == OP_RELU) {
+            if (out->a->requiresGrad) {
+                usize n = out->grad.rows * out->grad.cols;
+                for (usize i = 0; i < n; i++) {
+                    if (out->a->data.data[i] > 0.0f) {
+                        out->a->grad.data[i] += out->grad.data[i];
+                    }
+                }
+            }
+        } else if (out->op == OP_SIGMOID) {
+            if (out->a->requiresGrad) {
+                usize n = out->grad.rows * out->grad.cols;
+                for (usize i = 0; i < n; i++) {
+                    f32 s = out->data.data[i];
+                    out->a->grad.data[i] += out->grad.data[i] * s * (1.0f - s);
+                }
+            }
+        } else if (out->op == OP_SUM) {
+            if (out->a->requiresGrad) {
+                f32 g = out->grad.data[0];
+                usize n = out->a->grad.rows * out->a->grad.cols;
+                for (usize i = 0; i < n; i++) {
+                    out->a->grad.data[i] += g;
+                }
+            }
+        } else if (out->op == OP_MSE) {
+            if (out->a->requiresGrad) {
+                usize n = out->a->data.rows * out->a->data.cols;
+                f32 scale = (2.0f / cast<f32>(n)) * out->grad.data[0];
+                for (usize i = 0; i < n; i++) {
+                    out->a->grad.data[i] += scale * (out->a->data.data[i] - out->b->data.data[i]);
+                }
+            }
+        }
+    }
+}
+
+void SGDStep(Tensor* param, f32 lr) {
+    usize n = param->data.rows * param->data.cols;
+    for (usize i = 0; i < n; i++) {
+        param->data.data[i] -= lr * param->grad.data[i];
+    }
+}
