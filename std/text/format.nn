@@ -1,0 +1,2 @@
+// Formatação em um buffer fornecido pelo chamador.
+extern int snprintf(char* buf, usize size, char* fmt, ...);

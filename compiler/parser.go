@@ -6,12 +6,21 @@ import (
 )
 
 type Parser struct {
-	tokens []Token
-	pos    int
+	tokens            []Token
+	pos               int
+	genericTypeParams map[string]bool
+	importAliases     map[string]bool
 }
 
 func NewParser(tokens []Token) *Parser {
-	return &Parser{tokens: tokens}
+	p := &Parser{tokens: tokens, importAliases: make(map[string]bool)}
+	for i := 0; i+3 < len(tokens); i++ {
+		if tokens[i].Kind == TokImport && tokens[i+1].Kind == TokString &&
+			tokens[i+2].Kind == TokIdent && tokens[i+2].Lexeme == "as" && tokens[i+3].Kind == TokIdent {
+			p.importAliases[tokens[i+3].Lexeme] = true
+		}
+	}
+	return p
 }
 
 func (p *Parser) peek() Token {
@@ -63,7 +72,19 @@ func (p *Parser) errAt(tok Token, msg string) error {
 
 func (p *Parser) ParseProgram() (*Program, error) {
 	prog := &Program{}
+	if p.peek().Kind == TokIdent && p.peek().Lexeme == "module" && p.peekAt(2).Kind == TokSemi {
+		p.advance()
+		name, err := p.expect(TokIdent, "module name")
+		if err != nil {
+			return nil, err
+		}
+		p.advance() // ;
+		prog.Module = name.Lexeme
+	}
 	for p.peek().Kind != TokEOF {
+		if p.peek().Kind == TokIdent && p.peek().Lexeme == "module" && p.peekAt(2).Kind == TokSemi {
+			return nil, p.errAt(p.peek(), "module declaration must be the first directive")
+		}
 		// Optional namespace/using directives (C# style)
 		if p.match(TokNamespace) {
 			for p.peek().Kind != TokSemi && p.peek().Kind != TokEOF {
@@ -84,11 +105,19 @@ func (p *Parser) ParseProgram() (*Program, error) {
 			if err != nil {
 				return nil, err
 			}
+			imp := sourceImport{path: strTok.Lexeme[1 : len(strTok.Lexeme)-1], tok: strTok}
+			if p.peek().Kind == TokIdent && p.peek().Lexeme == "as" {
+				p.advance()
+				imp.alias, err = p.expect(TokIdent, "import alias")
+				if err != nil {
+					return nil, err
+				}
+			}
 			if _, err := p.expect(TokSemi, "';'"); err != nil {
 				return nil, err
 			}
-			path := strTok.Lexeme[1 : len(strTok.Lexeme)-1]
-			prog.Imports = append(prog.Imports, path)
+			prog.Imports = append(prog.Imports, imp.path)
+			prog.imports = append(prog.imports, imp)
 			continue
 		}
 		if p.match(TokLink) {
@@ -119,12 +148,16 @@ func (p *Parser) ParseProgram() (*Program, error) {
 		// Optional visibility/static/async modifiers
 		isStatic := false
 		isAsync := false
+		isPublic := false
 		for p.peek().Kind == TokPublic || p.peek().Kind == TokPrivate || p.peek().Kind == TokStatic || p.peek().Kind == TokAsync {
 			if p.peek().Kind == TokStatic {
 				isStatic = true
 			}
 			if p.peek().Kind == TokAsync {
 				isAsync = true
+			}
+			if p.peek().Kind == TokPublic || p.peek().Kind == TokPrivate {
+				isPublic = p.peek().Kind == TokPublic
 			}
 			p.advance()
 		}
@@ -135,24 +168,28 @@ func (p *Parser) ParseProgram() (*Program, error) {
 			if err != nil {
 				return nil, err
 			}
+			ext.Public = isPublic
 			prog.Externs = append(prog.Externs, ext)
 		case TokConst:
 			c, err := p.parseConst()
 			if err != nil {
 				return nil, err
 			}
+			c.Public = isPublic
 			prog.Consts = append(prog.Consts, c)
 		case TokStruct:
 			st, err := p.parseStruct()
 			if err != nil {
 				return nil, err
 			}
+			st.Public = isPublic
 			prog.Structs = append(prog.Structs, st)
 		default:
 			fn, err := p.parseFunc("", isStatic, isAsync)
 			if err != nil {
 				return nil, err
 			}
+			fn.Public = isPublic
 			prog.Funcs = append(prog.Funcs, fn)
 		}
 	}
@@ -271,6 +308,7 @@ func (p *Parser) parseStruct() (*StructDecl, error) {
 }
 
 func (p *Parser) parseFunc(owner string, isStatic, isAsync bool) (*FuncDecl, error) {
+	retPos := p.pos
 	retType, err := p.parseType()
 	if err != nil {
 		return nil, err
@@ -279,7 +317,13 @@ func (p *Parser) parseFunc(owner string, isStatic, isAsync bool) (*FuncDecl, err
 	if err != nil {
 		return nil, err
 	}
-	return p.parseFuncRest(owner, isStatic, isAsync, retType, nameTok)
+	if p.peek().Kind != TokLt {
+		return p.parseFuncRest(owner, isStatic, isAsync, retType, nameTok)
+	}
+	if owner != "" || isAsync || nameTok.Lexeme == "Main" {
+		return nil, p.errAt(nameTok, "generic functions must be non-async top-level functions other than Main")
+	}
+	return p.parseGenericFunc(retPos, owner, isStatic, isAsync, nameTok)
 }
 
 func (p *Parser) parseFuncRest(owner string, isStatic, isAsync bool, retType *TypeRef, nameTok Token) (*FuncDecl, error) {
@@ -356,6 +400,17 @@ var builtinTypeNames = map[string]TypeKind{
 	"Error":  TypeError,
 }
 
+func (p *Parser) qualifiedName(tok Token) (string, error) {
+	if !p.match(TokDot) {
+		return tok.Lexeme, nil
+	}
+	member, err := p.expect(TokIdent, "qualified name member")
+	if err != nil {
+		return "", err
+	}
+	return tok.Lexeme + "." + member.Lexeme, nil
+}
+
 func (p *Parser) parseType() (*TypeRef, error) {
 	tok := p.peek()
 	if tok.Kind == TokVar {
@@ -367,8 +422,39 @@ func (p *Parser) parseType() (*TypeRef, error) {
 	}
 	p.advance()
 
+	if tok.Lexeme == "fn" && p.match(TokLParen) {
+		var params []*TypeRef
+		if p.peek().Kind != TokRParen {
+			for {
+				param, err := p.parseType()
+				if err != nil {
+					return nil, err
+				}
+				params = append(params, param)
+				if !p.match(TokComma) {
+					break
+				}
+			}
+		}
+		if _, err := p.expect(TokRParen, "')'"); err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(TokArrow, "'->'"); err != nil {
+			return nil, err
+		}
+		ret, err := p.parseType()
+		if err != nil {
+			return nil, err
+		}
+		return &TypeRef{Kind: TypeFunc, FnParams: params, FnReturn: ret}, nil
+	}
+
+	name, err := p.qualifiedName(tok)
+	if err != nil {
+		return nil, err
+	}
 	var base *TypeRef
-	if (tok.Lexeme == "Span" || tok.Lexeme == "Task") && p.peek().Kind == TokLt {
+	if (name == "Span" || name == "Task") && p.peek().Kind == TokLt {
 		p.advance() // <
 		elem, err := p.parseType()
 		if err != nil {
@@ -382,10 +468,12 @@ func (p *Parser) parseType() (*TypeRef, error) {
 		} else {
 			base = &TypeRef{Kind: TypeSlice, Elem: elem}
 		}
-	} else if kind, ok := builtinTypeNames[tok.Lexeme]; ok {
-		base = &TypeRef{Kind: kind, Name: tok.Lexeme}
+	} else if p.genericTypeParams[name] {
+		base = &TypeRef{Kind: TypeParam, Name: name}
+	} else if kind, ok := builtinTypeNames[name]; ok {
+		base = &TypeRef{Kind: kind, Name: name}
 	} else {
-		base = &TypeRef{Kind: TypeStruct, Name: tok.Lexeme}
+		base = &TypeRef{Kind: TypeStruct, Name: name, nameTok: tok}
 	}
 
 	for {
@@ -443,14 +531,25 @@ func (p *Parser) looksLikeVarDecl() bool {
 	if tok.Kind != TokIdent {
 		return false
 	}
-	if _, ok := builtinTypeNames[tok.Lexeme]; ok {
+	if _, ok := builtinTypeNames[tok.Lexeme]; ok && p.peekAt(1).Kind != TokDot {
 		return true
+	}
+	if tok.Lexeme == "fn" && p.peekAt(1).Kind == TokLParen {
+		next := *p
+		_, err := next.parseType()
+		return err == nil && next.peek().Kind == TokIdent
 	}
 	if (tok.Lexeme == "Span" || tok.Lexeme == "Task") && p.peekAt(1).Kind == TokLt {
 		return true
 	}
 	// Custom struct type: Ident (* | [N?] )* Ident
 	i := 1
+	if p.peekAt(1).Kind == TokDot && p.peekAt(2).Kind == TokIdent {
+		i += 2
+		if p.peekAt(i).Kind == TokStar && !p.importAliases[tok.Lexeme] {
+			return false
+		}
+	}
 	for {
 		t := p.peekAt(i)
 		if t.Kind == TokStar {
@@ -910,6 +1009,10 @@ func (p *Parser) parseUnary() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
+		name, err := p.qualifiedName(nameTok)
+		if err != nil {
+			return nil, err
+		}
 		if _, err := p.expect(TokLBrace, "'{'"); err != nil {
 			return nil, err
 		}
@@ -934,7 +1037,7 @@ func (p *Parser) parseUnary() (Expr, error) {
 		if _, err := p.expect(TokRBrace, "'}'"); err != nil {
 			return nil, err
 		}
-		return &StructLitExpr{StructName: nameTok.Lexeme, Fields: fields, Tok: tok}, nil
+		return &StructLitExpr{StructName: name, Fields: fields, Tok: tok}, nil
 	}
 	return p.parsePostfix()
 }
@@ -946,6 +1049,20 @@ func (p *Parser) parsePostfix() (Expr, error) {
 	}
 	for {
 		tok := p.peek()
+		var typeArgs []*TypeRef
+		if tok.Kind == TokColon && p.peekAt(1).Kind == TokColon && p.peekAt(2).Kind == TokLt {
+			p.advance()
+			p.advance()
+			p.advance()
+			typeArgs, err = p.parseGenericCallTypes()
+			if err != nil {
+				return nil, err
+			}
+			tok = p.peek()
+			if tok.Kind != TokLParen {
+				return nil, p.errAt(tok, "expected '(' after explicit type arguments")
+			}
+		}
 		switch tok.Kind {
 		case TokLParen:
 			p.advance()
@@ -963,7 +1080,7 @@ func (p *Parser) parsePostfix() (Expr, error) {
 			if _, err := p.expect(TokRParen, "')'"); err != nil {
 				return nil, err
 			}
-			expr = &CallExpr{Callee: expr, Args: args, Tok: tok}
+			expr = &CallExpr{Callee: expr, Args: args, TypeArgs: typeArgs, Tok: tok}
 		case TokLBracket:
 			p.advance()
 			if p.match(TokDotDot) {

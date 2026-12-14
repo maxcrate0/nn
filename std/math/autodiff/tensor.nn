@@ -1,0 +1,12 @@
+// Nó da diferenciação reversa: valor, gradiente e operandos no grafo.
+import "../matrix.nn";
+
+struct Tensor {
+    public Matrix data;
+    public Matrix grad;
+    public int op;
+    public Tensor* a;
+    public Tensor* b;
+    public bool requiresGrad;
+    public bool isParam;
+}

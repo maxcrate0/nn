@@ -1,5 +1,7 @@
 package compiler
 
+import "strings"
+
 type TypeKind int
 
 const (
@@ -27,6 +29,8 @@ const (
 	TypeSlice
 	TypeArray
 	TypeVar
+	TypeParam
+	TypeFunc
 )
 
 type TypeRef struct {
@@ -34,6 +38,9 @@ type TypeRef struct {
 	Name     string
 	Elem     *TypeRef
 	ArrayLen int64
+	nameTok  Token
+	FnParams []*TypeRef
+	FnReturn *TypeRef
 }
 
 func (t *TypeRef) IsInteger() bool {
@@ -66,12 +73,21 @@ func (t *TypeRef) Equals(other *TypeRef) bool {
 		return false
 	}
 	switch t.Kind {
-	case TypeStruct:
+	case TypeStruct, TypeParam:
 		return t.Name == other.Name
 	case TypePtr, TypeSlice, TypeTask:
 		return t.Elem.Equals(other.Elem)
 	case TypeArray:
 		return t.ArrayLen == other.ArrayLen && t.Elem.Equals(other.Elem)
+	case TypeFunc:
+		if len(t.FnParams) != len(other.FnParams) || !t.FnReturn.Equals(other.FnReturn) {
+			return false
+		}
+		for i, param := range t.FnParams {
+			if !param.Equals(other.FnParams[i]) {
+				return false
+			}
+		}
 	}
 	return true
 }
@@ -117,7 +133,7 @@ func (t *TypeRef) String() string {
 		return "Error"
 	case TypeTask:
 		return "Task<" + t.Elem.String() + ">"
-	case TypeStruct:
+	case TypeStruct, TypeParam:
 		return t.Name
 	case TypePtr:
 		return t.Elem.String() + "*"
@@ -127,18 +143,32 @@ func (t *TypeRef) String() string {
 		return t.Elem.String() + "[]"
 	case TypeVar:
 		return "var"
+	case TypeFunc:
+		params := make([]string, len(t.FnParams))
+		for i, param := range t.FnParams {
+			params[i] = param.String()
+		}
+		return "fn(" + strings.Join(params, ", ") + ") -> " + t.FnReturn.String()
 	}
 	return "unknown"
 }
 
 type Program struct {
 	Imports []string
+	Module  string
+	imports []sourceImport
 	Links   []string
 	CFiles  []string
 	Externs []*ExternDecl
 	Consts  []*ConstDecl
 	Structs []*StructDecl
 	Funcs   []*FuncDecl
+}
+
+type sourceImport struct {
+	path  string
+	alias Token
+	tok   Token
 }
 
 type Param struct {
@@ -149,6 +179,8 @@ type Param struct {
 
 type ExternDecl struct {
 	Name       string
+	LinkName   string // original C symbol for a scoped extern
+	Public     bool
 	RetType    *TypeRef
 	Params     []Param
 	IsVariadic bool
@@ -156,10 +188,11 @@ type ExternDecl struct {
 }
 
 type ConstDecl struct {
-	Name  string
-	Type  *TypeRef
-	Value Expr
-	Tok   Token
+	Public bool
+	Name   string
+	Type   *TypeRef
+	Value  Expr
+	Tok    Token
 }
 
 type FieldDecl struct {
@@ -169,6 +202,7 @@ type FieldDecl struct {
 }
 
 type StructDecl struct {
+	Public  bool
 	Name    string
 	Fields  []FieldDecl
 	Methods []*FuncDecl
@@ -176,7 +210,9 @@ type StructDecl struct {
 }
 
 type FuncDecl struct {
+	Public     bool
 	Name       string
+	TypeParams []string
 	Owner      string // non-empty if method on struct
 	IsStatic   bool
 	IsAsync    bool
@@ -198,10 +234,10 @@ type BlockStmt struct {
 func (*BlockStmt) stmtNode() {}
 
 type VarStmt struct {
-	Name  string
-	Type  *TypeRef
-	Init  Expr // optional
-	Tok   Token
+	Name string
+	Type *TypeRef
+	Init Expr // optional
+	Tok  Token
 }
 
 func (*VarStmt) stmtNode() {}
@@ -304,9 +340,9 @@ type BaseExpr struct {
 	InferredType *TypeRef
 }
 
-func (b *BaseExpr) GetType() *TypeRef     { return b.InferredType }
-func (b *BaseExpr) SetType(t *TypeRef)    { b.InferredType = t }
-func (*BaseExpr) exprNode()               {}
+func (b *BaseExpr) GetType() *TypeRef  { return b.InferredType }
+func (b *BaseExpr) SetType(t *TypeRef) { b.InferredType = t }
+func (*BaseExpr) exprNode()            {}
 
 type AssignExpr struct {
 	BaseExpr
@@ -342,9 +378,10 @@ type TernaryExpr struct {
 
 type CallExpr struct {
 	BaseExpr
-	Callee Expr
-	Args   []Expr
-	Tok    Token
+	Callee   Expr
+	TypeArgs []*TypeRef
+	Args     []Expr
+	Tok      Token
 }
 
 type IndexExpr struct {

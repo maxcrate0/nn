@@ -1,0 +1,59 @@
+import "../../std/math/autodiff.nn";
+import "../../std/math/optimization.nn";
+
+// Problema de regressao matricial: aprender W (2x2) tal que X * W ~= Y_true
+f32 RunExperiment(int optKind, int steps) {
+    Tape tape = NewTape();
+    defer TapeFree(&tape);
+
+    f32[4] xData = { 1.0f, 2.0f, -1.0f, 1.5f };
+    f32[4] yTrue = { 5.0f, -1.0f, 0.5f, -3.5f }; // W_true = [[1, 1], [2, -1]] approx
+    f32[4] wInit = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+    Tensor* W = TapeParam(&tape, MatFromSlice(2, 2, wInit));
+
+    AdamState adam = NewAdamState(W);
+    defer adam.Free();
+    LionState lion = NewLionState(W);
+    defer lion.Free();
+    MuonState muon = NewMuonState(W);
+    defer muon.Free();
+    LBFGSState lbfgs = NewLBFGSState(W, 8);
+    defer lbfgs.Free();
+
+    f32 finalLoss = 0.0f;
+    for (int s = 0; s < steps; s++) {
+        Tensor* X = TapeConst(&tape, MatFromSlice(2, 2, xData));
+        Tensor* Y = TapeConst(&tape, MatFromSlice(2, 2, yTrue));
+        Tensor* pred = AgMatMul(&tape, X, W);
+        Tensor* loss = AgMSELoss(&tape, pred, Y);
+        finalLoss = loss->data.data[0];
+
+        Backward(&tape, loss);
+
+        if (optKind == 0) {
+            AdamStep(&adam, W, 0.05f, 0.9f, 0.999f, 1e-8f);
+        } else if (optKind == 1) {
+            AdamWStep(&adam, W, 0.05f, 0.9f, 0.999f, 1e-8f, 0.001f);
+        } else if (optKind == 2) {
+            LionStep(&lion, W, 0.02f, 0.9f, 0.99f, 0.0f);
+        } else if (optKind == 3) {
+            MuonStep(&muon, W, 0.05f, 0.9f, true, 5, 0.0f);
+        } else {
+            LBFGSStep(&lbfgs, W, 0.5f);
+        }
+
+        TapeStepReset(&tape);
+    }
+    return finalLoss;
+}
+
+int Main() {
+    PrintlnStr("=== Comparativo de otimizadores por gradiente ===");
+    printf("Adam   (200 steps) -> Final Loss: %.6f\n", RunExperiment(0, 200));
+    printf("AdamW  (200 steps) -> Final Loss: %.6f\n", RunExperiment(1, 200));
+    printf("Lion   (200 steps) -> Final Loss: %.6f\n", RunExperiment(2, 200));
+    printf("Muon   (200 steps) -> Final Loss: %.6f\n", RunExperiment(3, 200));
+    printf("L-BFGS ( 30 steps) -> Final Loss: %.6f\n", RunExperiment(4, 30));
+    return 0;
+}

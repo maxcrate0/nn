@@ -1,0 +1,60 @@
+// Demonstração de renderização 2D acelerada por GPU (GpuCanvas + OpenGL/WGL).
+import "../../std/gfx/gpu.nn";
+
+extern int printf(char* fmt, ...);
+
+int Main() {
+    Window win = WindowCreate("nn GPU 2D Demo (ESC para sair)", 800, 600);
+    defer win.Close();
+
+    u8[128] gpuName;
+    i32 nameLen = win.ReadGpuName(&gpuName[0], 128);
+    printf("GPU ativa: %d | Renderer: %.*s\n",
+        win.IsGpuAccelerated() ? 1 : 0, nameLen, &gpuName[0]);
+
+    win.SetVSync(true);
+    GpuCanvas gpu = GpuCanvasCreate(&win);
+
+    f32 t = 0.0f;
+    while (win.PollEvents()) {
+        if (win.IsKeyPressed(KEY_ESCAPE)) {
+            break;
+        }
+        f32 dt = cast<f32>(win.dt);
+        if (dt <= 0.0f) { dt = 0.016f; }
+        t += dt;
+
+        gpu.Begin();
+        gpu.Clear(ColorHex(0xFF0F1420));
+
+        // Fundo com gradiente acelerado por hardware
+        gpu.FillRectGradientV(20, 20, win.width - 40, win.height - 40,
+            ColorHex(0xFF162033), ColorHex(0xFF0C101A));
+        gpu.DrawRect(20, 20, win.width - 40, win.height - 40, ColorHex(0xFF2D4066));
+
+        // Título e status
+        gpu.DrawText(40, 38, "nn std/gfx - GPU 2D Accelerated", ColorWhite(), 2);
+
+        // Formas animadas
+        i32 cx = win.width / 2 + cast<i32>(cos(cast<f64>(t) * 2.0) * 140.0);
+        i32 cy = win.height / 2 + cast<i32>(sin(cast<f64>(t) * 3.0) * 80.0);
+
+        gpu.FillRoundedRect(80, 120, 220, 120, 16, Rgba(47, 128, 237, 180));
+        gpu.FillCircle(cx, cy, 48, Rgba(39, 174, 96, 200));
+        gpu.DrawCircle(cx, cy, 48, ColorWhite());
+
+        gpu.FillTriangle(560, 140, 680, 280, 480, 280, Rgba(242, 153, 74, 210));
+        gpu.DrawTriangle(560, 140, 680, 280, 480, 280, ColorYellow());
+
+        // Clipping / Scissor test
+        gpu.SetClip(80, 340, 300, 120);
+        gpu.FillRect(60, 320, 340, 160, Rgba(155, 81, 224, 160));
+        gpu.DrawText(96, 390, "Scissor Clipping GPU", ColorWhite(), 2);
+        gpu.ResetClip();
+
+        gpu.DrawLine(40, 520, win.width - 40, 520, ColorCyan());
+        gpu.End();
+    }
+
+    return 0;
+}

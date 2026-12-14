@@ -3,11 +3,7 @@ import "../core.nn";
 import "../math.nn";
 import "color.nn";
 import "font.nn";
-
-extern void* fopen(char* path, char* mode);
-extern usize fwrite(void* ptr, usize size, usize nmemb, void* stream);
-extern int fprintf(void* stream, char* fmt, ...);
-extern int fclose(void* stream);
+import "image/ppm.nn";
 
 struct Canvas {
     public i32 width;
@@ -345,28 +341,208 @@ struct Canvas {
     }
 
     public bool SavePPM(str path) {
-        // Copia path para buffer NUL-terminated
-        char* cpath = cast<char*>(malloc(path.len + 1));
-        if (cpath == null) { return false; }
-        defer free(cpath);
-        memcpy(cpath, path.ptr, path.len);
-        cpath[path.len] = cast<char>(0);
+        return WritePPM(path, this.pixels, this.width, this.height);
+    }
 
-        void* f = fopen(cpath, "wb");
-        if (f == null) { return false; }
-        defer fclose(f);
+    public void Blit(Canvas* src, i32 dx, i32 dy) {
+        if (src == null) { return; }
+        this.BlitRect(src, 0, 0, src.width, src.height, dx, dy);
+    }
 
-        fprintf(f, "P6\n%d %d\n255\n", this.width, this.height);
-        u8[3] rgb;
-        i32 total = this.width * this.height;
-        for (i32 i = 0; i < total; i++) {
-            u32 p = this.pixels[i];
-            rgb[0] = cast<u8>((p >> 16) & 0xFF);
-            rgb[1] = cast<u8>((p >> 8) & 0xFF);
-            rgb[2] = cast<u8>(p & 0xFF);
-            fwrite(&rgb[0], 1, 3, f);
+    public void BlitRect(Canvas* src, i32 sx, i32 sy, i32 sw, i32 sh, i32 dx, i32 dy) {
+        if (src == null || src.pixels == null || this.pixels == null) { return; }
+        if (sw <= 0 || sh <= 0) { return; }
+
+        if (sx < 0) { sw += sx; dx -= sx; sx = 0; }
+        if (sy < 0) { sh += sy; dy -= sy; sy = 0; }
+        if (sx + sw > src.width)  { sw = src.width - sx; }
+        if (sy + sh > src.height) { sh = src.height - sy; }
+        if (sw <= 0 || sh <= 0) { return; }
+
+        i32 clipR = this.clipX + this.clipW;
+        i32 clipB = this.clipY + this.clipH;
+
+        i32 x0 = dx < this.clipX ? (this.clipX - dx) : 0;
+        i32 y0 = dy < this.clipY ? (this.clipY - dy) : 0;
+        i32 x1 = (dx + sw) > clipR ? (clipR - dx) : sw;
+        i32 y1 = (dy + sh) > clipB ? (clipB - dy) : sh;
+        if (x0 >= x1 || y0 >= y1) { return; }
+
+        for (i32 row = y0; row < y1; row++) {
+            i32 srcRow = (sy + row) * src.width + sx;
+            i32 dstRow = (dy + row) * this.width + dx;
+            for (i32 col = x0; col < x1; col++) {
+                u32 px = src.pixels[srcRow + col];
+                u32 a = (px >> 24) & 0xFF;
+                if (a == 255) {
+                    this.pixels[dstRow + col] = px;
+                } else if (a > 0) {
+                    this.pixels[dstRow + col] = BlendArgb(this.pixels[dstRow + col], px);
+                }
+            }
         }
-        return true;
+    }
+
+    public void BlitColorKey(Canvas* src, i32 sx, i32 sy, i32 sw, i32 sh, i32 dx, i32 dy, Color key) {
+        if (src == null || src.pixels == null || this.pixels == null) { return; }
+        if (sw <= 0 || sh <= 0) { return; }
+
+        if (sx < 0) { sw += sx; dx -= sx; sx = 0; }
+        if (sy < 0) { sh += sy; dy -= sy; sy = 0; }
+        if (sx + sw > src.width)  { sw = src.width - sx; }
+        if (sy + sh > src.height) { sh = src.height - sy; }
+        if (sw <= 0 || sh <= 0) { return; }
+
+        i32 clipR = this.clipX + this.clipW;
+        i32 clipB = this.clipY + this.clipH;
+
+        i32 x0 = dx < this.clipX ? (this.clipX - dx) : 0;
+        i32 y0 = dy < this.clipY ? (this.clipY - dy) : 0;
+        i32 x1 = (dx + sw) > clipR ? (clipR - dx) : sw;
+        i32 y1 = (dy + sh) > clipB ? (clipB - dy) : sh;
+        if (x0 >= x1 || y0 >= y1) { return; }
+
+        u32 keyRgb = key.argb & 0x00FFFFFF;
+        for (i32 row = y0; row < y1; row++) {
+            i32 srcRow = (sy + row) * src.width + sx;
+            i32 dstRow = (dy + row) * this.width + dx;
+            for (i32 col = x0; col < x1; col++) {
+                u32 px = src.pixels[srcRow + col];
+                if ((px & 0x00FFFFFF) == keyRgb) { continue; }
+                u32 a = (px >> 24) & 0xFF;
+                if (a == 255) {
+                    this.pixels[dstRow + col] = px;
+                } else if (a > 0) {
+                    this.pixels[dstRow + col] = BlendArgb(this.pixels[dstRow + col], px);
+                }
+            }
+        }
+    }
+
+    public void BlitScaled(Canvas* src, i32 sx, i32 sy, i32 sw, i32 sh, i32 dx, i32 dy, i32 dw, i32 dh, bool flipX, bool flipY) {
+        if (src == null || src.pixels == null || this.pixels == null) { return; }
+        if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) { return; }
+
+        i32 clipR = this.clipX + this.clipW;
+        i32 clipB = this.clipY + this.clipH;
+
+        i32 x0 = dx < this.clipX ? this.clipX : dx;
+        i32 y0 = dy < this.clipY ? this.clipY : dy;
+        i32 x1 = (dx + dw) > clipR ? clipR : (dx + dw);
+        i32 y1 = (dy + dh) > clipB ? clipB : (dy + dh);
+        if (x0 >= x1 || y0 >= y1) { return; }
+
+        for (i32 py = y0; py < y1; py++) {
+            i32 ry = ((py - dy) * sh) / dh;
+            if (flipY) { ry = (sh - 1) - ry; }
+            i32 srcY = sy + ry;
+            if (srcY < 0 || srcY >= src.height) { continue; }
+
+            i32 srcRow = srcY * src.width;
+            i32 dstRow = py * this.width;
+            for (i32 px = x0; px < x1; px++) {
+                i32 rx = ((px - dx) * sw) / dw;
+                if (flipX) { rx = (sw - 1) - rx; }
+                i32 srcX = sx + rx;
+                if (srcX < 0 || srcX >= src.width) { continue; }
+
+                u32 c = src.pixels[srcRow + srcX];
+                u32 a = (c >> 24) & 0xFF;
+                if (a == 255) {
+                    this.pixels[dstRow + px] = c;
+                } else if (a > 0) {
+                    this.pixels[dstRow + px] = BlendArgb(this.pixels[dstRow + px], c);
+                }
+            }
+        }
+    }
+
+    public void BlitAlpha(Canvas* src, i32 sx, i32 sy, i32 sw, i32 sh, i32 dx, i32 dy, u8 opacity) {
+        if (src == null || src.pixels == null || this.pixels == null) { return; }
+        if (sw <= 0 || sh <= 0 || opacity == 0) { return; }
+        if (opacity == 255) {
+            this.BlitRect(src, sx, sy, sw, sh, dx, dy);
+            return;
+        }
+
+        if (sx < 0) { sw += sx; dx -= sx; sx = 0; }
+        if (sy < 0) { sh += sy; dy -= sy; sy = 0; }
+        if (sx + sw > src.width)  { sw = src.width - sx; }
+        if (sy + sh > src.height) { sh = src.height - sy; }
+        if (sw <= 0 || sh <= 0) { return; }
+
+        i32 clipR = this.clipX + this.clipW;
+        i32 clipB = this.clipY + this.clipH;
+
+        i32 x0 = dx < this.clipX ? (this.clipX - dx) : 0;
+        i32 y0 = dy < this.clipY ? (this.clipY - dy) : 0;
+        i32 x1 = (dx + sw) > clipR ? (clipR - dx) : sw;
+        i32 y1 = (dy + sh) > clipB ? (clipB - dy) : sh;
+        if (x0 >= x1 || y0 >= y1) { return; }
+
+        u32 op = cast<u32>(opacity);
+        for (i32 row = y0; row < y1; row++) {
+            i32 srcRow = (sy + row) * src.width + sx;
+            i32 dstRow = (dy + row) * this.width + dx;
+            for (i32 col = x0; col < x1; col++) {
+                u32 px = src.pixels[srcRow + col];
+                u32 sa = (px >> 24) & 0xFF;
+                if (sa == 0) { continue; }
+                u32 effA = (sa * op) / 255;
+                if (effA == 0) { continue; }
+                u32 modPx = (px & 0x00FFFFFF) | (effA << 24);
+                this.pixels[dstRow + col] = BlendArgb(this.pixels[dstRow + col], modPx);
+            }
+        }
+    }
+
+    public void BlitColorKeyScaled(Canvas* src, i32 sx, i32 sy, i32 sw, i32 sh, i32 dx, i32 dy, i32 dw, i32 dh, Color key, bool flipX, bool flipY) {
+        if (src == null || src.pixels == null || this.pixels == null) { return; }
+        if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) { return; }
+
+        i32 clipR = this.clipX + this.clipW;
+        i32 clipB = this.clipY + this.clipH;
+
+        i32 x0 = dx < this.clipX ? this.clipX : dx;
+        i32 y0 = dy < this.clipY ? this.clipY : dy;
+        i32 x1 = (dx + dw) > clipR ? clipR : (dx + dw);
+        i32 y1 = (dy + dh) > clipB ? clipB : (dy + dh);
+        if (x0 >= x1 || y0 >= y1) { return; }
+
+        u32 keyRgb = key.argb & 0x00FFFFFF;
+        for (i32 py = y0; py < y1; py++) {
+            i32 ry = ((py - dy) * sh) / dh;
+            if (flipY) { ry = (sh - 1) - ry; }
+            i32 srcY = sy + ry;
+            if (srcY < 0 || srcY >= src.height) { continue; }
+
+            i32 srcRow = srcY * src.width;
+            i32 dstRow = py * this.width;
+            for (i32 px = x0; px < x1; px++) {
+                i32 rx = ((px - dx) * sw) / dw;
+                if (flipX) { rx = (sw - 1) - rx; }
+                i32 srcX = sx + rx;
+                if (srcX < 0 || srcX >= src.width) { continue; }
+
+                u32 c = src.pixels[srcRow + srcX];
+                if ((c & 0x00FFFFFF) == keyRgb) { continue; }
+                u32 a = (c >> 24) & 0xFF;
+                if (a == 255) {
+                    this.pixels[dstRow + px] = c;
+                } else if (a > 0) {
+                    this.pixels[dstRow + px] = BlendArgb(this.pixels[dstRow + px], c);
+                }
+            }
+        }
+    }
+
+    public Canvas SubCanvas(i32 sx, i32 sy, i32 sw, i32 sh) {
+        if (sw <= 0 || sh <= 0 || this.pixels == null) {
+            return new Canvas { width = 0, height = 0, pixels = null, clipX = 0, clipY = 0, clipW = 0, clipH = 0 };
+        }
+        Canvas sub = CanvasCreate(sw, sh);
+        sub.BlitRect(this, sx, sy, sw, sh, 0, 0);
+        return sub;
     }
 }
 

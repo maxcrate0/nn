@@ -1,0 +1,43 @@
+// Decodificação de imagens para um Canvas ARGB de 32 bits.
+import "../canvas.nn";
+
+cfile "wic.c";
+link "ole32";
+link "windowscodecs";
+link "uuid";
+
+extern u32* nn_img_load(u8* path, i32 path_len, i32* out_w, i32* out_h);
+extern u32* nn_img_load_mem(u8* data, usize len, i32* out_w, i32* out_h);
+
+Canvas canvasFromRawPixels(u32* px, i32 w, i32 h) {
+    if (px == null || w <= 0 || h <= 0) {
+        return new Canvas {
+            width = 0, height = 0, pixels = null,
+            clipX = 0, clipY = 0, clipW = 0, clipH = 0
+        };
+    }
+    return new Canvas {
+        width = w, height = h, pixels = px,
+        clipX = 0, clipY = 0, clipW = w, clipH = h
+    };
+}
+
+// Carrega uma imagem de disco (PNG, BMP, JPG, GIF, TIFF) para um Canvas ARGB 32-bit.
+Canvas CanvasLoad(str path) {
+    i32 w = 0;
+    i32 h = 0;
+    u32* px = nn_img_load(path.ptr, cast<i32>(path.len), &w, &h);
+    return canvasFromRawPixels(px, w, h);
+}
+
+// Carrega uma imagem codificada (PNG, BMP, JPG, GIF) diretamente da memória.
+Canvas CanvasLoadMemory(u8* data, usize len) {
+    i32 w = 0;
+    i32 h = 0;
+    u32* px = nn_img_load_mem(data, len, &w, &h);
+    return canvasFromRawPixels(px, w, h);
+}
+
+Canvas CanvasLoadBytes(Span<u8> bytes) {
+    return CanvasLoadMemory(bytes.ptr, bytes.len);
+}

@@ -1,0 +1,61 @@
+import "../../std/math/autodiff.nn";
+
+// Camada densa simples: Y = ReLU(X * W + B)
+Matrix DenseReLU(Matrix x, Matrix w, Matrix b) {
+    Matrix xw = MatMul(x, w);
+    defer xw.Free();
+    MatAddInPlace(xw, b);
+    MatReLUInPlace(xw);
+    return xw.Clone();
+}
+
+int Main() {
+    PrintlnStr("=== Camada densa com diferenciacao automatica ===");
+
+    // Entrada X (2 amostras x 3 features)
+    f32[6] xVals = {
+        1.0f,  2.0f, -1.0f,
+        0.5f, -1.0f,  3.0f
+    };
+    Matrix X = MatFromSlice(2, 3, xVals);
+    defer X.Free();
+
+    // Pesos W (3 features x 2 neuronios)
+    f32[6] wVals = {
+         0.5f, -0.5f,
+         1.0f,  0.2f,
+        -0.5f,  1.0f
+    };
+    Matrix W = MatFromSlice(3, 2, wVals);
+    defer W.Free();
+
+    // Bias B (2 x 2)
+    f32[4] bVals = {
+        0.1f, -2.0f,
+        0.1f,  0.5f
+    };
+    Matrix B = MatFromSlice(2, 2, bVals);
+    defer B.Free();
+
+    Matrix Y = DenseReLU(X, W, B);
+    defer Y.Free();
+    PrintlnStr("Saida Y = ReLU(X * W + B):");
+    Y.Print();
+
+    Matrix Wt = MatTranspose(W);
+    defer Wt.Free();
+    PrintlnStr("Transposta W^T:");
+    Wt.Print();
+
+    printf("Soma total dos elementos de Y: %.4f\n", MatSum(Y));
+
+    // Teste de validacao de dimensao com try/catch
+    try {
+        Matrix bad = MatMul(X, B); // 2x3 * 2x2 -> erro!
+        bad.Free();
+    } catch (var e) {
+        printf("Erro capturado: %.*s (code=%d)\n", cast<int>(e.message.len), e.message.ptr, e.code);
+    }
+
+    return 0;
+}

@@ -1,0 +1,2 @@
+// Caminho histórico. Use "../audio.nn" a partir deste diretório.
+import "../audio.nn";

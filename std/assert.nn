@@ -1,0 +1,10 @@
+// Encerra a execução quando uma condição obrigatória falha.
+import "io/console.nn";
+import "process.nn";
+
+void Assert(bool cond, str msg) {
+    if (!cond) {
+        printf("ASSERTION FAILED: %.*s\n", cast<int>(msg.len), msg.ptr);
+        exit(1);
+    }
+}

@@ -1,0 +1,65 @@
+// Strict UTF-8 scalar decoding (RFC 3629). str lengths, indices, and offsets
+// are still in bytes. Scalars are not grapheme clusters.
+
+// On success, writes the scalar and its byte width. At end of input, at an
+// invalid offset, on malformed or truncated UTF-8, or with a null output,
+// returns false without changing either output.
+bool TryDecodeUTF8(str text, usize offset, u32* rune, usize* width) {
+    if (rune == null || width == null || text.ptr == null || offset >= text.len) {
+        return false;
+    }
+
+    u32 lead = cast<u32>(text[offset]);
+    u32 scalar = lead;
+    usize size = 1;
+    u32 minimum = 0;
+    if (lead >= 0xC2 && lead <= 0xDF) {
+        scalar = lead & 0x1F;
+        size = 2;
+        minimum = 0x80;
+    } else if (lead >= 0xE0 && lead <= 0xEF) {
+        scalar = lead & 0x0F;
+        size = 3;
+        minimum = 0x800;
+    } else if (lead >= 0xF0 && lead <= 0xF4) {
+        scalar = lead & 0x07;
+        size = 4;
+        minimum = 0x10000;
+    } else if (lead >= 0x80) {
+        return false;
+    }
+
+    if (size > text.len - offset) {
+        return false;
+    }
+    for (usize i = 1; i < size; i++) {
+        u32 next = cast<u32>(text[offset + i]);
+        if (next < 0x80 || next > 0xBF) {
+            return false;
+        }
+        scalar = (scalar << 6) | (next & 0x3F);
+    }
+    if (scalar < minimum || scalar > 0x10FFFF ||
+        (scalar >= 0xD800 && scalar <= 0xDFFF)) {
+        return false;
+    }
+
+    *rune = scalar;
+    *width = size;
+    return true;
+}
+
+// Advances a byte cursor (initially zero) by one scalar. On failure or at
+// end of input, leaves the cursor and rune unchanged. Compare the cursor to
+// text.len to distinguish normal exhaustion from malformed input.
+bool TryNextUTF8(str text, usize* offset, u32* rune) {
+    if (offset == null) {
+        return false;
+    }
+    usize width = 0;
+    if (!TryDecodeUTF8(text, *offset, rune, &width)) {
+        return false;
+    }
+    *offset = *offset + width;
+    return true;
+}

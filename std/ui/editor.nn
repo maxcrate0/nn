@@ -2,58 +2,9 @@
 import "../core.nn";
 import "../gfx/color.nn";
 import "../gfx/canvas.nn";
+import "../text/format.nn";
+import "../text/line_buffer.nn";
 import "context.nn";
-
-extern int snprintf(char* buf, usize size, char* fmt, ...);
-
-struct EditorLine {
-    public u8* data;
-    public i32 len;
-    public i32 cap;
-
-    public void EnsureCap(i32 needed) {
-        if (needed <= this.cap) { return; }
-        i32 newCap = this.cap < 32 ? 32 : this.cap * 2;
-        while (newCap < needed) { newCap *= 2; }
-        u8* p = cast<u8*>(realloc(this.data, cast<usize>(newCap)));
-        if (p == null) { return; }
-        this.data = p;
-        this.cap = newCap;
-    }
-
-    public void InsertAt(i32 col, u8 ch) {
-        if (col < 0) { col = 0; }
-        if (col > this.len) { col = this.len; }
-        this.EnsureCap(this.len + 2);
-        for (i32 i = this.len; i > col; i--) {
-            this.data[i] = this.data[i - 1];
-        }
-        this.data[col] = ch;
-        this.len++;
-        this.data[this.len] = 0;
-    }
-
-    public void RemoveAt(i32 col) {
-        if (col < 0 || col >= this.len) { return; }
-        for (i32 i = col; i < this.len - 1; i++) {
-            this.data[i] = this.data[i + 1];
-        }
-        this.len--;
-        this.data[this.len] = 0;
-    }
-}
-
-EditorLine EditorLineCreate(str text) {
-    i32 cap = cast<i32>(text.len) + 32;
-    u8* buf = cast<u8*>(malloc(cast<usize>(cap)));
-    if (text.len > 0 && buf != null) {
-        memcpy(buf, text.ptr, text.len);
-    }
-    if (buf != null) {
-        buf[text.len] = 0;
-    }
-    return new EditorLine { data = buf, len = cast<i32>(text.len), cap = cap };
-}
 
 struct TextEditor {
     public EditorLine* lines;

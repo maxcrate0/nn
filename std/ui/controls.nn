@@ -1,0 +1,298 @@
+// Controles de interface immediate-mode e elementos de texto.
+import "../core.nn";
+import "../math.nn";
+import "../gfx/color.nn";
+import "../gfx/canvas.nn";
+import "../text/format.nn";
+import "context.nn";
+
+void UiLabel(UiContext* ui, str text) {
+    i32 s = ui.theme.fontScale;
+    i32 w = MeasureTextWidth(text, s);
+    i32 h = MeasureTextHeight(s) + 4;
+    i32 x = 0;
+    i32 y = 0;
+    ui.AllocBox(w, h, &x, &y);
+    ui.canvas.DrawText(x, y + 2, text, ui.theme.text, s);
+}
+
+void UiLabelMuted(UiContext* ui, str text) {
+    i32 s = ui.theme.fontScale;
+    i32 w = MeasureTextWidth(text, s);
+    i32 h = MeasureTextHeight(s) + 4;
+    i32 x = 0;
+    i32 y = 0;
+    ui.AllocBox(w, h, &x, &y);
+    ui.canvas.DrawText(x, y + 2, text, ui.theme.textMuted, s);
+}
+
+void UiHeading(UiContext* ui, str text) {
+    i32 s = ui.theme.fontScale + 1;
+    i32 w = MeasureTextWidth(text, s);
+    i32 h = MeasureTextHeight(s) + 6;
+    i32 x = 0;
+    i32 y = 0;
+    ui.AllocBox(w, h, &x, &y);
+    ui.canvas.DrawText(x, y + 2, text, ui.theme.text, s);
+}
+
+void UiBadge(UiContext* ui, str text, Color bg) {
+    i32 s = ui.theme.fontScale;
+    i32 tw = MeasureTextWidth(text, s);
+    i32 th = MeasureTextHeight(s);
+    i32 w = tw + 16;
+    i32 h = th + 10;
+    i32 x = 0;
+    i32 y = 0;
+    ui.AllocBox(w, h, &x, &y);
+    ui.canvas.FillRoundedRect(x, y, w, h, h / 2, bg);
+    ui.canvas.DrawText(x + 8, y + 5, text, ColorWhite(), s);
+}
+
+void UiSeparator(UiContext* ui, i32 w) {
+    i32 x = 0;
+    i32 y = 0;
+    ui.AllocBox(w, 6, &x, &y);
+    ui.canvas.DrawHLine(x, y + 3, w, ui.theme.border);
+}
+
+void UiSpacer(UiContext* ui, i32 w, i32 h) {
+    i32 x = 0;
+    i32 y = 0;
+    ui.AllocBox(w, h, &x, &y);
+}
+
+void UiProgressBar(UiContext* ui, f32 value, i32 w, i32 h) {
+    if (value < 0.0f) { value = 0.0f; }
+    if (value > 1.0f) { value = 1.0f; }
+    i32 x = 0;
+    i32 y = 0;
+    ui.AllocBox(w, h, &x, &y);
+    i32 r = h / 2;
+    ui.canvas.FillRoundedRect(x, y, w, h, r, ui.theme.surfaceActive);
+    i32 fillW = cast<i32>(cast<f32>(w) * value);
+    if (fillW > 0) {
+        ui.canvas.FillRoundedRect(x, y, fillW, h, r, ui.theme.primary);
+    }
+    ui.canvas.DrawRoundedRect(x, y, w, h, r, ui.theme.border);
+}
+
+bool UiButton(UiContext* ui, str label, i32 w, i32 h) {
+    i32 id = ui.NextId();
+    i32 s = ui.theme.fontScale;
+    i32 tw = MeasureTextWidth(label, s);
+    i32 th = MeasureTextHeight(s);
+    if (w <= 0) { w = tw + 24; }
+    if (h <= 0) { h = th + 14; }
+
+    i32 x = 0;
+    i32 y = 0;
+    ui.AllocBox(w, h, &x, &y);
+
+    bool hover = ui.HitTest(x, y, w, h);
+    if (hover) {
+        ui.hotId = id;
+        if (ui.mousePressed) {
+            ui.activeId = id;
+            ui.focusId = id;
+        }
+    }
+
+    bool clicked = hover && ui.mouseReleased && ui.activeId == id;
+
+    Color bg = ui.theme.primary;
+    if (ui.activeId == id && hover) {
+        bg = ui.theme.surfaceActive;
+    } else if (hover) {
+        bg = ui.theme.primaryHover;
+    }
+
+    ui.canvas.FillRoundedRect(x, y, w, h, ui.theme.radius, bg);
+    ui.canvas.DrawText(x + (w - tw) / 2, y + (h - th) / 2, label, ColorWhite(), s);
+    return clicked;
+}
+
+bool UiCheckbox(UiContext* ui, str label, bool* value) {
+    i32 id = ui.NextId();
+    i32 s = ui.theme.fontScale;
+    i32 boxSize = 18;
+    i32 tw = MeasureTextWidth(label, s);
+    i32 totalW = boxSize + 8 + tw;
+    i32 totalH = 22;
+
+    i32 x = 0;
+    i32 y = 0;
+    ui.AllocBox(totalW, totalH, &x, &y);
+
+    bool hover = ui.HitTest(x, y, totalW, totalH);
+    if (hover) {
+        ui.hotId = id;
+        if (ui.mousePressed) {
+            ui.activeId = id;
+        }
+    }
+    bool toggled = false;
+    if (hover && ui.mouseReleased && ui.activeId == id) {
+        *value = !(*value);
+        toggled = true;
+    }
+
+    Color boxBg = (*value) ? ui.theme.primary : ui.theme.surface;
+    if (hover && !(*value)) { boxBg = ui.theme.surfaceHover; }
+    ui.canvas.FillRoundedRect(x, y + 2, boxSize, boxSize, 4, boxBg);
+    ui.canvas.DrawRoundedRect(x, y + 2, boxSize, boxSize, 4, ui.theme.border);
+    if (*value) {
+        ui.canvas.DrawLine(x + 4, y + 11, x + 8, y + 15, ColorWhite());
+        ui.canvas.DrawLine(x + 8, y + 15, x + 14, y + 7, ColorWhite());
+    }
+    ui.canvas.DrawText(x + boxSize + 8, y + 7, label, ui.theme.text, s);
+    return toggled;
+}
+
+bool UiSliderFloat(UiContext* ui, str label, f32* value, f32 minVal, f32 maxVal, i32 w) {
+    i32 id = ui.NextId();
+    i32 s = ui.theme.fontScale;
+    if (w <= 0) { w = 220; }
+    i32 totalH = 38;
+
+    i32 x = 0;
+    i32 y = 0;
+    ui.AllocBox(w, totalH, &x, &y);
+
+    // Label + valor numérico
+    u8[32] numBuf;
+    snprintf(cast<char*>(&numBuf[0]), 32, "%.2f", cast<f64>(*value));
+    usize nlen = 0;
+    while (nlen < 31 && numBuf[nlen] != 0) { nlen++; }
+    str numStr = cast<str>(numBuf[0..nlen]);
+    ui.canvas.DrawText(x, y, label, ui.theme.text, s);
+    ui.canvas.DrawText(x + w - MeasureTextWidth(numStr, s), y, numStr, ui.theme.accent, s);
+
+    i32 trackY = y + 18;
+    i32 trackH = 14;
+    bool hover = ui.HitTest(x, trackY - 4, w, trackH + 8);
+    if (hover) {
+        ui.hotId = id;
+        if (ui.mousePressed) {
+            ui.activeId = id;
+        }
+    }
+
+    bool changed = false;
+    if (ui.activeId == id && ui.mouseDown) {
+        f32 t = cast<f32>(ui.mouseX - x) / cast<f32>(w);
+        if (t < 0.0f) { t = 0.0f; }
+        if (t > 1.0f) { t = 1.0f; }
+        f32 nextVal = minVal + t * (maxVal - minVal);
+        if (nextVal != *value) {
+            *value = nextVal;
+            changed = true;
+        }
+    }
+
+    f32 ratio = (*value - minVal) / (maxVal - minVal);
+    if (ratio < 0.0f) { ratio = 0.0f; }
+    if (ratio > 1.0f) { ratio = 1.0f; }
+
+    ui.canvas.FillRoundedRect(x, trackY + 4, w, 6, 3, ui.theme.surfaceActive);
+    i32 fillW = cast<i32>(ratio * cast<f32>(w));
+    if (fillW > 0) {
+        ui.canvas.FillRoundedRect(x, trackY + 4, fillW, 6, 3, ui.theme.primary);
+    }
+    i32 knobX = x + fillW;
+    ui.canvas.FillCircle(knobX, trackY + 7, 7, (ui.activeId == id || hover) ? ui.theme.primaryHover : ColorWhite());
+    return changed;
+}
+
+bool UiTabBar(UiContext* ui, Span<str> tabs, i32* activeTab, i32 w) {
+    if (tabs.len == 0) { return false; }
+    i32 x = 0;
+    i32 y = 0;
+    i32 h = 32;
+    ui.AllocBox(w, h, &x, &y);
+
+    ui.canvas.FillRoundedRect(x, y, w, h, ui.theme.radius, ui.theme.surface);
+    i32 tabW = w / cast<i32>(tabs.len);
+    bool changed = false;
+
+    for (i32 i = 0; i < cast<i32>(tabs.len); i++) {
+        i32 id = ui.NextId();
+        i32 tx = x + i * tabW;
+        bool hover = ui.HitTest(tx, y, tabW, h);
+        if (hover) {
+            ui.hotId = id;
+            if (ui.mousePressed) { ui.activeId = id; }
+        }
+        if (hover && ui.mouseReleased && ui.activeId == id) {
+            if (*activeTab != i) {
+                *activeTab = i;
+                changed = true;
+            }
+        }
+        if (*activeTab == i) {
+            ui.canvas.FillRoundedRect(tx + 2, y + 2, tabW - 4, h - 4, ui.theme.radius - 2, ui.theme.primary);
+        } else if (hover) {
+            ui.canvas.FillRoundedRect(tx + 2, y + 2, tabW - 4, h - 4, ui.theme.radius - 2, ui.theme.surfaceHover);
+        }
+        str lbl = tabs[i];
+        i32 tw = MeasureTextWidth(lbl, ui.theme.fontScale);
+        i32 th = MeasureTextHeight(ui.theme.fontScale);
+        Color tc = (*activeTab == i) ? ColorWhite() : ui.theme.textMuted;
+        ui.canvas.DrawText(tx + (tabW - tw) / 2, y + (h - th) / 2, lbl, tc, ui.theme.fontScale);
+    }
+    return changed;
+}
+
+bool UiTextInput(UiContext* ui, u8* buf, i32* len, i32 cap, str placeholder, i32 w) {
+    i32 id = ui.NextId();
+    i32 s = ui.theme.fontScale;
+    if (w <= 0) { w = 240; }
+    i32 h = 30;
+
+    i32 x = 0;
+    i32 y = 0;
+    ui.AllocBox(w, h, &x, &y);
+
+    bool hover = ui.HitTest(x, y, w, h);
+    if (hover && ui.mousePressed) {
+        ui.focusId = id;
+    }
+    bool focused = (ui.focusId == id);
+    bool changed = false;
+
+    if (focused) {
+        for (i32 i = 0; i < ui.charCount; i++) {
+            i32 ch = ui.charQueue[i];
+            if (ch >= 32 && ch < 127 && *len < cap - 1) {
+                buf[*len] = cast<u8>(ch);
+                *len = *len + 1;
+                buf[*len] = 0;
+                changed = true;
+            }
+        }
+        if (ui.keyBackspace && *len > 0) {
+            *len = *len - 1;
+            buf[*len] = 0;
+            changed = true;
+        }
+    }
+
+    Color borderCol = focused ? ui.theme.primary : ui.theme.border;
+    ui.canvas.FillRoundedRect(x, y, w, h, ui.theme.radius, ui.theme.surface);
+    ui.canvas.DrawRoundedRect(x, y, w, h, ui.theme.radius, borderCol);
+
+    if (*len > 0) {
+        str txt = cast<str>(buf[0..cast<usize>(*len)]);
+        ui.canvas.DrawText(x + 8, y + 11, txt, ui.theme.text, s);
+        if (focused) {
+            i32 cx = x + 8 + MeasureTextWidth(txt, s);
+            ui.canvas.DrawVLine(cx + 1, y + 6, 18, ui.theme.accent);
+        }
+    } else {
+        ui.canvas.DrawText(x + 8, y + 11, placeholder, ui.theme.textMuted, s);
+        if (focused) {
+            ui.canvas.DrawVLine(x + 8, y + 6, 18, ui.theme.accent);
+        }
+    }
+    return changed;
+}

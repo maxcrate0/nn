@@ -1,0 +1,14 @@
+// Transformação de coordenadas do mundo em coordenadas de tela.
+struct Camera2D {
+    public f32 x;
+    public f32 y;
+    public f32 zoom;
+
+    public i32 ToScreenX(f32 wx, i32 viewW) {
+        return cast<i32>((wx - this.x) * this.zoom) + viewW / 2;
+    }
+
+    public i32 ToScreenY(f32 wy, i32 viewH) {
+        return cast<i32>((wy - this.y) * this.zoom) + viewH / 2;
+    }
+}

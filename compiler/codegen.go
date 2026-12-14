@@ -20,6 +20,9 @@ type Codegen struct {
 	tmpCounter int
 	slices     map[string]*TypeRef // mangled -> elem type
 	tasks      map[string]*TypeRef // mangled -> elem type
+	callbacks  []*TypeRef
+	callbackID map[string]int
+	userNames  map[string]bool
 	hasTry     bool
 	hasAsync   bool
 	frames     []cleanupFrame
@@ -28,16 +31,28 @@ type Codegen struct {
 
 func NewCodegen(prog *Program, checker *Checker) *Codegen {
 	return &Codegen{
-		prog:    prog,
-		checker: checker,
-		slices:  make(map[string]*TypeRef),
-		tasks:   make(map[string]*TypeRef),
+		prog:       prog,
+		checker:    checker,
+		slices:     make(map[string]*TypeRef),
+		tasks:      make(map[string]*TypeRef),
+		callbackID: make(map[string]int),
+		userNames:  make(map[string]bool),
 	}
 }
 
 func (g *Codegen) nextTmp() string {
 	g.tmpCounter++
 	return fmt.Sprintf("_nn_t%d", g.tmpCounter)
+}
+
+func (g *Codegen) nextCallbackInitTmp() string {
+	for {
+		g.tmpCounter++
+		name := fmt.Sprintf("_nn_callback_init_%d", g.tmpCounter)
+		if !g.userNames[name] {
+			return name
+		}
+	}
 }
 
 func (g *Codegen) line(format string, args ...any) {
@@ -94,6 +109,8 @@ func (g *Codegen) mangleType(t *TypeRef) string {
 		return "slice_" + g.mangleType(t.Elem)
 	case TypeArray:
 		return fmt.Sprintf("arr%d_%s", t.ArrayLen, g.mangleType(t.Elem))
+	case TypeFunc:
+		return fmt.Sprintf("fn_%d", g.callbackID[t.String()])
 	}
 	return "unk"
 }
@@ -103,6 +120,16 @@ func (g *Codegen) registerType(t *TypeRef) {
 		return
 	}
 	switch t.Kind {
+	case TypeFunc:
+		key := t.String()
+		if _, ok := g.callbackID[key]; !ok {
+			for _, param := range t.FnParams {
+				g.registerType(param)
+			}
+			g.registerType(t.FnReturn)
+			g.callbacks = append(g.callbacks, t)
+			g.callbackID[key] = len(g.callbacks)
+		}
 	case TypePtr, TypeArray:
 		g.registerType(t.Elem)
 	case TypeSlice:
@@ -124,15 +151,19 @@ func (g *Codegen) registerType(t *TypeRef) {
 
 func (g *Codegen) collectSlices() {
 	for _, ext := range g.prog.Externs {
+		g.userNames[ext.Name] = true
 		g.registerType(ext.RetType)
 		for _, p := range ext.Params {
 			g.registerType(p.Type)
 		}
 	}
 	for _, c := range g.prog.Consts {
+		g.userNames[c.Name] = true
 		g.registerType(c.Type)
+		g.collectExprSlices(c.Value)
 	}
 	for _, st := range g.prog.Structs {
+		g.userNames[st.Name] = true
 		for _, f := range st.Fields {
 			g.registerType(f.Type)
 		}
@@ -146,12 +177,18 @@ func (g *Codegen) collectSlices() {
 }
 
 func (g *Codegen) collectFuncSlices(fn *FuncDecl) {
+	name := fn.Name
+	if fn.Owner != "" {
+		name = fn.Owner + "_" + name
+	}
+	g.userNames[name] = true
 	if fn.IsAsync {
 		g.hasAsync = true
 		g.hasTry = true
 	}
 	g.registerType(fn.RetType)
 	for _, p := range fn.Params {
+		g.userNames[p.Name] = true
 		g.registerType(p.Type)
 	}
 	g.collectBlockSlices(fn.Body)
@@ -166,6 +203,7 @@ func (g *Codegen) collectBlockSlices(blk *BlockStmt) {
 		case *BlockStmt:
 			g.collectBlockSlices(s)
 		case *VarStmt:
+			g.userNames[s.Name] = true
 			g.registerType(s.Type)
 			g.collectExprSlices(s.Init)
 		case *IfStmt:
@@ -185,6 +223,7 @@ func (g *Codegen) collectBlockSlices(blk *BlockStmt) {
 			g.collectExprSlices(s.Post)
 			g.collectBlockSlices(s.Body)
 		case *ForeachStmt:
+			g.userNames[s.VarName] = true
 			g.registerType(s.VarType)
 			g.collectExprSlices(s.Iter)
 			g.collectBlockSlices(s.Body)
@@ -193,6 +232,7 @@ func (g *Codegen) collectBlockSlices(blk *BlockStmt) {
 		case *DeferStmt:
 			g.collectBlockSlices(&BlockStmt{Stmts: []Stmt{s.Body}})
 		case *TryStmt:
+			g.userNames[s.CatchVar] = true
 			g.hasTry = true
 			g.collectBlockSlices(s.TryBlock)
 			g.collectBlockSlices(s.CatchBlock)
@@ -305,6 +345,8 @@ func (g *Codegen) cType(t *TypeRef) string {
 		return g.cType(t.Elem) + "*"
 	case TypeSlice:
 		return "nn_slice_" + g.mangleType(t.Elem)
+	case TypeFunc:
+		return "_nn_callback_" + g.mangleType(t)
 	}
 	return "void"
 }
@@ -361,6 +403,25 @@ func (g *Codegen) Generate() string {
 		g.line("typedef struct %s %s;", st.Name, st.Name)
 	}
 	if len(g.prog.Structs) > 0 {
+		g.line("")
+	}
+
+	if len(g.callbacks) > 0 {
+		g.line("#if defined(_WIN32) && (defined(_MSC_VER) || defined(__i386__))")
+		g.line("#define NN_CDECL __cdecl")
+		g.line("#else")
+		g.line("#define NN_CDECL")
+		g.line("#endif")
+		for _, callback := range g.callbacks {
+			params := make([]string, 0, len(callback.FnParams))
+			for _, param := range callback.FnParams {
+				params = append(params, g.cType(param))
+			}
+			if len(params) == 0 {
+				params = append(params, "void")
+			}
+			g.line("typedef %s (NN_CDECL *%s)(%s);", g.cType(callback.FnReturn), g.cType(callback), strings.Join(params, ", "))
+		}
 		g.line("")
 	}
 
@@ -423,6 +484,13 @@ func (g *Codegen) Generate() string {
 
 	// Extern declarations
 	for _, ext := range g.prog.Externs {
+		if ext.LinkName != "" {
+			g.line("#define NN_MODULE_STRINGIFY_IMPL(x) #x")
+			g.line("#define NN_MODULE_STRINGIFY(x) NN_MODULE_STRINGIFY_IMPL(x)")
+			break
+		}
+	}
+	for _, ext := range g.prog.Externs {
 		var ps []string
 		for i, p := range ext.Params {
 			pname := p.Name
@@ -437,17 +505,13 @@ func (g *Codegen) Generate() string {
 		if len(ps) == 0 {
 			ps = append(ps, "void")
 		}
-		g.line("extern %s %s(%s);", g.cType(ext.RetType), ext.Name, strings.Join(ps, ", "))
+		label := ""
+		if ext.LinkName != "" {
+			label = fmt.Sprintf(` __asm__(NN_MODULE_STRINGIFY(__USER_LABEL_PREFIX__) "%s")`, ext.LinkName)
+		}
+		g.line("extern %s %s(%s)%s;", g.cType(ext.RetType), ext.Name, strings.Join(ps, ", "), label)
 	}
 	if len(g.prog.Externs) > 0 {
-		g.line("")
-	}
-
-	// Global constants
-	for _, c := range g.prog.Consts {
-		g.line("static const %s = %s;", g.cDecl(c.Type, c.Name), g.emitExpr(c.Value, c.Type))
-	}
-	if len(g.prog.Consts) > 0 {
 		g.line("")
 	}
 
@@ -463,6 +527,14 @@ func (g *Codegen) Generate() string {
 		}
 	}
 	g.line("")
+
+	// Global constants can refer to named functions.
+	for _, c := range g.prog.Consts {
+		g.line("static const %s = %s;", g.cDecl(c.Type, c.Name), g.emitExpr(c.Value, c.Type))
+	}
+	if len(g.prog.Consts) > 0 {
+		g.line("")
+	}
 
 	// Implementations
 	for _, st := range g.prog.Structs {
@@ -671,7 +743,15 @@ func (g *Codegen) emitStmt(st Stmt) {
 
 	case *VarStmt:
 		if s.Init != nil {
-			g.line("%s = %s;", g.cDecl(s.Type, s.Name), g.emitExpr(s.Init, s.Type))
+			init := g.emitExpr(s.Init, s.Type)
+			if s.Type.Kind == TypeFunc && strings.Contains(init, s.Name) {
+				// In C the declared name is already in scope in its initializer.
+				// Stage expressions that might refer to an outer name first.
+				tmp := g.nextCallbackInitTmp()
+				g.line("%s = %s;", g.cDecl(s.Type, tmp), init)
+				init = tmp
+			}
+			g.line("%s = %s;", g.cDecl(s.Type, s.Name), init)
 		} else {
 			g.line("%s = {0};", g.cDecl(s.Type, s.Name))
 		}
@@ -985,6 +1065,13 @@ func (g *Codegen) emitExpr(expr Expr, expected *TypeRef) string {
 		return fmt.Sprintf("nn_slice_%s_sub(%s, %s, %s)", key, targetStr, startStr, endStr)
 
 	case *CallExpr:
+		if ty := e.Callee.GetType(); ty != nil && ty.Kind == TypeFunc {
+			args := make([]string, len(e.Args))
+			for i, arg := range e.Args {
+				args[i] = g.emitExpr(arg, ty.FnParams[i])
+			}
+			return fmt.Sprintf("(%s)(%s)", g.emitExpr(e.Callee, nil), strings.Join(args, ", "))
+		}
 		if mem, ok := e.Callee.(*MemberExpr); ok {
 			tt := mem.Target.GetType()
 			baseTy := tt

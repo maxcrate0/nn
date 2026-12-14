@@ -1,0 +1,8 @@
+// Operações de stream da biblioteca C.
+extern void* fopen(char* path, char* mode);
+extern usize fread(void* ptr, usize size, usize nmemb, void* stream);
+extern usize fwrite(void* ptr, usize size, usize nmemb, void* stream);
+extern int fprintf(void* stream, char* fmt, ...);
+extern int fclose(void* stream);
+extern int feof(void* stream);
+extern int ferror(void* stream);

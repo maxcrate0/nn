@@ -1,0 +1,7 @@
+// Alocação e operações sobre blocos de memória.
+extern void* malloc(usize size);
+extern void* calloc(usize count, usize size);
+extern void* realloc(void* ptr, usize size);
+extern void free(void* ptr);
+extern void* memcpy(void* dst, void* src, usize n);
+extern void* memset(void* dst, int val, usize n);

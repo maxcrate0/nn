@@ -1,0 +1,80 @@
+// Demonstração de SpriteSheet, blitting e áudio retrô.
+import "../../std/window.nn";
+import "../../std/gfx/sprites.nn";
+import "../../std/audio.nn";
+
+// Cria um spritesheet 32x16 em memória (2 tiles de 16x16: herói e slime)
+Canvas BuildDemoSheet() {
+    Canvas sheet = CanvasCreate(32, 16);
+    sheet.Clear(ColorClear());
+
+    // Tile 0 (col 0): personagem simples 16x16
+    sheet.FillRect(4, 2, 8, 6, Rgb(240, 60, 60));   // boné
+    sheet.FillRect(5, 8, 6, 4, Rgb(255, 210, 170)); // rosto
+    sheet.SetPixel(6, 9, ColorBlack());
+    sheet.SetPixel(9, 9, ColorBlack());
+    sheet.FillRect(4, 12, 8, 4, Rgb(47, 128, 237)); // roupa
+
+    // Tile 1 (col 1): slime verde 16x16
+    sheet.FillCircle(24, 10, 5, Rgb(39, 174, 96));
+    sheet.SetPixel(22, 9, ColorWhite());
+    sheet.SetPixel(26, 9, ColorWhite());
+    return sheet;
+}
+
+int Main() {
+    Window win = WindowCreate("nn SpriteSheet + Blit + Audio Demo (Setas + Espaco/1/2)", 640, 480);
+    defer win.Close();
+
+    AudioInit();
+    defer AudioShutdown();
+
+    Canvas canvas = CanvasCreate(win.width, win.height);
+    defer canvas.Free();
+
+    SpriteSheet sprites = SpriteSheetCreate(BuildDemoSheet(), 16, 16);
+    defer sprites.Free();
+
+    f32 px = 160.0f;
+    f32 py = 200.0f;
+    bool facingLeft = false;
+
+    while (win.PollEvents()) {
+        if (win.width != canvas.width || win.height != canvas.height) {
+            canvas.Resize(win.width, win.height);
+        }
+        if (win.IsKeyPressed(KEY_ESCAPE)) { break; }
+
+        f32 dt = cast<f32>(win.dt);
+        if (dt <= 0.0f) { dt = 0.016f; }
+
+        f32 speed = 180.0f;
+        if (win.IsKeyDown(KEY_LEFT) || win.IsKeyDown(KEY_A))  { px -= speed * dt; facingLeft = true; }
+        if (win.IsKeyDown(KEY_RIGHT) || win.IsKeyDown(KEY_D)) { px += speed * dt; facingLeft = false; }
+        if (win.IsKeyDown(KEY_UP) || win.IsKeyDown(KEY_W))    { py -= speed * dt; }
+        if (win.IsKeyDown(KEY_DOWN) || win.IsKeyDown(KEY_S))  { py += speed * dt; }
+
+        if (win.IsKeyPressed(KEY_SPACE)) {
+            AudioPlayTone(523.25f, 90, WAVE_SQUARE, 0.25f);
+        }
+        if (win.IsKeyPressed(KEY_1)) {
+            AudioPlayTone(659.25f, 120, WAVE_TRIANGLE, 0.30f);
+        }
+        if (win.IsKeyPressed(KEY_2)) {
+            AudioPlayTone(220.0f, 140, WAVE_NOISE, 0.20f);
+        }
+
+        canvas.Clear(Rgb(24, 34, 46));
+        canvas.DrawText(16, 16, "Setas/WASD: mover | Espaco/1/2: SFX", ColorWhite(), 2);
+        canvas.DrawText(16, 40, "ESC: sair", ColorGray(), 2);
+
+        // Desenha tile 0 (herói) em escala 4x com flip horizontal
+        sprites.DrawTile(&canvas, 0, cast<i32>(px), cast<i32>(py), 4, facingLeft);
+
+        // Desenha tile 1 (slime) em escala 4x
+        sprites.DrawTile(&canvas, 1, 420, 220, 4, false);
+
+        win.Present(&canvas);
+    }
+    return 0;
+}

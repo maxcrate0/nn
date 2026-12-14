@@ -1,0 +1,46 @@
+import "../../std/text/grapheme.nn";
+import "../../std/assert.nn";
+
+void CheckGrapheme(str text, usize* offset, str expected) {
+    usize before = *offset;
+    str cluster = "";
+    Assert(TryNextGrapheme(text, offset, &cluster), "expected a grapheme");
+    Assert(cluster == expected && cluster.ptr == text.ptr + before, "expected a borrowed cluster");
+    Assert(*offset == before + expected.len, "expected a byte offset");
+}
+
+int Main() {
+    str text = "\r\nAé각क्‍क👩🏽‍🚀🇦🇧🇨";
+    usize offset = 0;
+    CheckGrapheme(text, &offset, "\r\n");
+    CheckGrapheme(text, &offset, "A");
+    CheckGrapheme(text, &offset, "é");
+    CheckGrapheme(text, &offset, "각");
+    CheckGrapheme(text, &offset, "क्‍क");
+    CheckGrapheme(text, &offset, "👩🏽‍🚀");
+    CheckGrapheme(text, &offset, "🇦🇧");
+    CheckGrapheme(text, &offset, "🇨");
+    str cluster = "unchanged";
+    Assert(!TryNextGrapheme(text, &offset, &cluster) && offset == text.len &&
+        cluster == "unchanged", "end leaves outputs unchanged");
+    Assert(!TryNextGrapheme(text, null, &cluster), "null offset");
+    offset = 0;
+    Assert(!TryNextGrapheme(text, &offset, null) && offset == 0, "null cluster");
+
+    u8[4] invalid;
+    invalid[0] = 0x00;
+    invalid[1] = 0x41;
+    invalid[2] = 0xED;
+    invalid[3] = 0xA0;
+    str malformed = cast<str>(invalid[0..4]);
+    Assert(TryNextGrapheme(malformed, &offset, &cluster) && offset == 1 &&
+        cluster.len == 1 && cluster[0] == 0, "embedded NUL is a control cluster");
+    CheckGrapheme(malformed, &offset, "A");
+    cluster = "unchanged";
+    Assert(!TryNextGrapheme(malformed, &offset, &cluster) && offset == 2 &&
+        cluster == "unchanged", "malformed input leaves outputs unchanged");
+    offset = cast<usize>(-1);
+    Assert(!TryNextGrapheme(text, &offset, &cluster) && offset == cast<usize>(-1) &&
+        cluster == "unchanged", "out-of-range offset");
+    return 0;
+}

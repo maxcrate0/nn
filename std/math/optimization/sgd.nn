@@ -1,0 +1,9 @@
+// Atualização de um parâmetro por descida de gradiente.
+import "../autodiff/tensor.nn";
+
+void SGDStep(Tensor* param, f32 lr) {
+    usize n = param->data.rows * param->data.cols;
+    for (usize i = 0; i < n; i++) {
+        param->data.data[i] -= lr * param->grad.data[i];
+    }
+}

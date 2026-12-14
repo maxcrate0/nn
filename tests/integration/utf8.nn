@@ -1,0 +1,71 @@
+import "../../std/text/utf8.nn";
+import "../../std/assert.nn";
+
+// Build exact byte sequences, including malformed input and embedded NUL.
+void CheckDecode(u32 bytes, usize length, bool valid, u32 expected) {
+    u8[4] data;
+    for (usize i = 0; i < 4; i++) {
+        data[i] = cast<u8>(bytes & 0xFF);
+        bytes = bytes >> 8;
+    }
+    str text = cast<str>(data[0..length]);
+    u32 rune = 123;
+    usize width = 99;
+    Assert(TryDecodeUTF8(text, 0, &rune, &width) == valid, "decode status");
+    if (valid) {
+        Assert(rune == expected && width == length, "decoded scalar and width");
+    } else {
+        Assert(rune == 123 && width == 99, "failed decode preserves outputs");
+    }
+}
+
+int Main() {
+    // Scalar and width boundaries, including the edges of the surrogate gap.
+    CheckDecode(0x00, 1, true, 0);
+    CheckDecode(0x7F, 1, true, 0x7F);
+    CheckDecode(0x80C2, 2, true, 0x80);
+    CheckDecode(0xBFDF, 2, true, 0x7FF);
+    CheckDecode(0x80A0E0, 3, true, 0x800);
+    CheckDecode(0xBF9FED, 3, true, 0xD7FF);
+    CheckDecode(0x8080EE, 3, true, 0xE000);
+    CheckDecode(0xBFBFEF, 3, true, 0xFFFF);
+    CheckDecode(0x808090F0, 4, true, 0x10000);
+    CheckDecode(0xBFBF8FF4, 4, true, 0x10FFFF);
+
+    CheckDecode(0x00000080, 1, false, 0);   // stray continuation
+    CheckDecode(0x000080C0, 2, false, 0);   // overlong, 2 bytes
+    CheckDecode(0x00809FE0, 3, false, 0);   // overlong, 3 bytes
+    CheckDecode(0x80808FF0, 4, false, 0);   // overlong, 4 bytes
+    CheckDecode(0x0080A0ED, 3, false, 0);   // high surrogate
+    CheckDecode(0x00BFBFED, 3, false, 0);   // low surrogate
+    CheckDecode(0x808090F4, 4, false, 0);   // above U+10FFFF
+    CheckDecode(0x808080F5, 4, false, 0);   // invalid leading byte
+    CheckDecode(0x000000FF, 1, false, 0);   // invalid leading byte
+    CheckDecode(0x8041A0E0, 3, false, 0);   // invalid continuation
+    CheckDecode(0x000080C2, 1, false, 0);   // truncated, 2-byte sequence
+    CheckDecode(0x0080A0E0, 2, false, 0);   // truncated, 3-byte sequence
+    CheckDecode(0x808090F0, 3, false, 0);   // truncated, 4-byte sequence
+
+    str text = "Aé€😀";
+    Assert(text.len == 11 && text[2] == 0xCC, "str still counts and indexes bytes");
+    u32 rune = 0;
+    usize width = 0;
+    Assert(!TryDecodeUTF8(text, 3, &rune, &width), "offset inside scalar");
+    Assert(!TryDecodeUTF8(text, cast<usize>(-1), &rune, &width), "offset outside text");
+    Assert(!TryDecodeUTF8(text, 0, null, &width), "null rune output");
+    Assert(!TryDecodeUTF8(text, 0, &rune, null), "null width output");
+    Assert(!TryNextUTF8(text, null, &rune), "null cursor");
+
+    usize offset = 0;
+    Assert(TryNextUTF8(text, &offset, &rune) && rune == 0x41 && offset == 1, "ASCII");
+    Assert(TryNextUTF8(text, &offset, &rune) && rune == 0x65 && offset == 2, "base scalar");
+    Assert(TryNextUTF8(text, &offset, &rune) && rune == 0x301 && offset == 4, "combining scalar");
+    Assert(TryNextUTF8(text, &offset, &rune) && rune == 0x20AC && offset == 7, "euro sign");
+    Assert(TryNextUTF8(text, &offset, &rune) && rune == 0x1F600 && offset == 11, "emoji scalar");
+    Assert(!TryNextUTF8(text, &offset, &rune) && offset == text.len && rune == 0x1F600, "end of text");
+    offset = 0;
+    Assert(!TryNextUTF8("", &offset, &rune) && offset == 0, "empty text");
+    offset = 3;
+    Assert(!TryNextUTF8(text, &offset, &rune) && offset == 3 && rune == 0x1F600, "invalid cursor");
+    return 0;
+}

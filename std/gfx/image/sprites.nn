@@ -1,0 +1,11 @@
+// Carregamento de folhas de sprites a partir de arquivos de imagem.
+import "decode.nn";
+import "../sprites.nn";
+
+SpriteSheet SpriteSheetLoadEx(str path, i32 tileW, i32 tileH, i32 margin, i32 spacing) {
+    return SpriteSheetCreateEx(CanvasLoad(path), tileW, tileH, margin, spacing);
+}
+
+SpriteSheet SpriteSheetLoad(str path, i32 tileW, i32 tileH) {
+    return SpriteSheetCreateEx(CanvasLoad(path), tileW, tileH, 0, 0);
+}

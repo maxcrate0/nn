@@ -1,0 +1,22 @@
+// Reserva explícita de elementos com preservação do buffer em caso de falha.
+import "../memory.nn";
+
+bool TryReserve<T>(T** data, usize* capacity, usize needed) {
+    if (data == null || capacity == null || (*data == null && *capacity != 0)) {
+        return false;
+    }
+    if (needed <= *capacity) { return true; }
+    usize size = sizeof(T);
+    if (size == 0 || needed > cast<usize>(-1) / size) { return false; }
+
+    T* resized = cast<T*>(realloc(*data, needed * size));
+    if (resized == null) { return false; }
+
+    *data = resized;
+    *capacity = needed;
+    return true;
+}
+
+bool TryReserveBytes(u8** data, usize* capacity, usize needed) {
+    return TryReserve::<u8>(data, capacity, needed);
+}

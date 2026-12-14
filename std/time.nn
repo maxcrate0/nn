@@ -1,0 +1,8 @@
+// Espera da thread atual, em milissegundos.
+cfile "time/win32.c";
+
+extern void nn_win_sleep_ms(i32 ms);
+
+void SleepMs(i32 ms) {
+    nn_win_sleep_ms(ms);
+}

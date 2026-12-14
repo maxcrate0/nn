@@ -2,7 +2,7 @@
 import "../core.nn";
 import "../gfx/color.nn";
 import "../gfx/canvas.nn";
-import "../gfx/window.nn";
+import "../window.nn";
 import "theme.nn";
 
 const i32 LAYOUT_COL = 0;

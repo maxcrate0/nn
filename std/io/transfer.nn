@@ -1,0 +1,49 @@
+// Transferências completas, com contagem explícita em caso de falha parcial.
+import "file.nn";
+
+const i32 FILE_TRANSFER_OK = 0;
+const i32 FILE_TRANSFER_EOF = 1;
+const i32 FILE_TRANSFER_ERROR = 2;
+const i32 FILE_TRANSFER_INVALID = 3;
+
+struct FileTransfer {
+    public usize count;
+    public i32 status;
+}
+
+FileTransfer ReadExact(void* stream, Span<u8> bytes) {
+    if (stream == null || (bytes.ptr == null && bytes.len != 0)) {
+        return new FileTransfer { count = 0, status = FILE_TRANSFER_INVALID };
+    }
+    usize count = 0;
+    while (count < bytes.len) {
+        usize read = fread(bytes.ptr + count, 1, bytes.len - count, stream);
+        count += read;
+        if (ferror(stream) != 0) {
+            return new FileTransfer { count = count, status = FILE_TRANSFER_ERROR };
+        }
+        if (count == bytes.len) { break; }
+        if (feof(stream) != 0) {
+            return new FileTransfer { count = count, status = FILE_TRANSFER_EOF };
+        }
+        if (read == 0) {
+            return new FileTransfer { count = count, status = FILE_TRANSFER_ERROR };
+        }
+    }
+    return new FileTransfer { count = count, status = FILE_TRANSFER_OK };
+}
+
+FileTransfer WriteAll(void* stream, Span<u8> bytes) {
+    if (stream == null || (bytes.ptr == null && bytes.len != 0)) {
+        return new FileTransfer { count = 0, status = FILE_TRANSFER_INVALID };
+    }
+    usize count = 0;
+    while (count < bytes.len) {
+        usize written = fwrite(bytes.ptr + count, 1, bytes.len - count, stream);
+        count += written;
+        if (written == 0 || ferror(stream) != 0) {
+            return new FileTransfer { count = count, status = FILE_TRANSFER_ERROR };
+        }
+    }
+    return new FileTransfer { count = count, status = FILE_TRANSFER_OK };
+}

@@ -1,0 +1,10 @@
+// Saída formatada e de texto na saída padrão.
+extern int printf(char* fmt, ...);
+
+void PrintStr(str s) {
+    printf("%.*s", cast<int>(s.len), s.ptr);
+}
+
+void PrintlnStr(str s) {
+    printf("%.*s\n", cast<int>(s.len), s.ptr);
+}

@@ -28,13 +28,14 @@ func (s *Scope) lookup(name string) *TypeRef {
 }
 
 type Checker struct {
-	prog      *Program
-	structs   map[string]*StructDecl
-	funcs     map[string]*FuncDecl
-	externs   map[string]*ExternDecl
-	consts    map[string]*TypeRef
-	curFunc   *FuncDecl
-	loopDepth int
+	prog         *Program
+	structs      map[string]*StructDecl
+	funcs        map[string]*FuncDecl
+	externs      map[string]*ExternDecl
+	consts       map[string]*TypeRef
+	curFunc      *FuncDecl
+	loopDepth    int
+	genericFuncs map[string]*FuncDecl
 }
 
 func NewChecker(prog *Program) *Checker {
@@ -48,6 +49,11 @@ func NewChecker(prog *Program) *Checker {
 }
 
 func (c *Checker) Check() error {
+	templates, err := specializeGenericFunctions(c.prog)
+	if err != nil {
+		return err
+	}
+	c.genericFuncs = templates
 	for _, st := range c.prog.Structs {
 		if _, exists := c.structs[st.Name]; exists {
 			return fmt.Errorf("%s:%d:%d: duplicate struct %q", st.Tok.File, st.Tok.Line, st.Tok.Col, st.Name)
@@ -56,6 +62,14 @@ func (c *Checker) Check() error {
 	}
 	for _, ext := range c.prog.Externs {
 		c.externs[ext.Name] = ext
+		for _, param := range ext.Params {
+			if err := c.validateCallbackTypes(param.Type, param.Tok); err != nil {
+				return err
+			}
+		}
+		if err := c.validateCallbackTypes(ext.RetType, ext.Tok); err != nil {
+			return err
+		}
 	}
 	for _, fn := range c.prog.Funcs {
 		if _, exists := c.funcs[fn.Name]; exists {
@@ -74,11 +88,16 @@ func (c *Checker) Check() error {
 
 	global := newScope(nil)
 	for _, co := range c.prog.Consts {
+		if err := c.validateCallbackTypes(co.Type, co.Tok); err != nil {
+			return err
+		}
 		if err := c.checkExpr(co.Value, global, co.Type); err != nil {
 			return err
 		}
 		if co.Type.Kind == TypeVar {
 			co.Type = co.Value.GetType()
+		} else if (co.Type.Kind == TypeFunc || co.Value.GetType().Kind == TypeFunc) && !isAssignable(co.Type, co.Value.GetType(), co.Value) {
+			return fmt.Errorf("%s:%d:%d: cannot initialize constant %s with %s", co.Tok.File, co.Tok.Line, co.Tok.Col, co.Type, co.Value.GetType())
 		}
 		c.consts[co.Name] = co.Type
 		global.define(co.Name, co.Type)
@@ -338,7 +357,7 @@ func (c *Checker) checkExpr(expr Expr, sc *Scope, expected *TypeRef) error {
 		case TokTrue, TokFalse:
 			e.SetType(&TypeRef{Kind: TypeBool, Name: "bool"})
 		case TokNull:
-			if expected != nil && expected.Kind == TypePtr {
+			if expected != nil && (expected.Kind == TypePtr || expected.Kind == TypeFunc) {
 				e.SetType(expected)
 			} else {
 				e.SetType(&TypeRef{Kind: TypePtr, Elem: &TypeRef{Kind: TypeVoid, Name: "void"}})
@@ -349,16 +368,22 @@ func (c *Checker) checkExpr(expr Expr, sc *Scope, expected *TypeRef) error {
 	case *IdentExpr:
 		ty := sc.lookup(e.Name)
 		if ty == nil {
-			// Could be function or extern name
 			if fn, ok := c.funcs[e.Name]; ok {
-				e.SetType(fn.RetType)
-				return nil
+				if fn.IsAsync || fn.Name == "Main" {
+					return fmt.Errorf("%s:%d:%d: %q cannot be used as a callback (expected a synchronous function other than Main)", e.Tok.File, e.Tok.Line, e.Tok.Col, e.Name)
+				}
+				ty = callbackType(fn.Params, fn.RetType)
+			} else if ext, ok := c.externs[e.Name]; ok {
+				if ext.IsVariadic {
+					return fmt.Errorf("%s:%d:%d: variadic extern %q cannot be used as a callback", e.Tok.File, e.Tok.Line, e.Tok.Col, e.Name)
+				}
+				ty = callbackType(ext.Params, ext.RetType)
+			} else {
+				return fmt.Errorf("%s:%d:%d: undefined identifier %q", e.Tok.File, e.Tok.Line, e.Tok.Col, e.Name)
 			}
-			if ext, ok := c.externs[e.Name]; ok {
-				e.SetType(ext.RetType)
-				return nil
+			if err := c.validateType(ty, e.Tok); err != nil {
+				return err
 			}
-			return fmt.Errorf("%s:%d:%d: undefined identifier %q", e.Tok.File, e.Tok.Line, e.Tok.Col, e.Name)
 		}
 		e.SetType(ty)
 		return nil
@@ -375,6 +400,8 @@ func (c *Checker) checkExpr(expr Expr, sc *Scope, expected *TypeRef) error {
 			}
 			if elemTy == nil {
 				elemTy = el.GetType()
+			} else if (elemTy.Kind == TypeFunc || el.GetType().Kind == TypeFunc) && !elemTy.Equals(el.GetType()) {
+				return fmt.Errorf("%s:%d:%d: array element expects %s, got %s", e.Tok.File, e.Tok.Line, e.Tok.Col, elemTy, el.GetType())
 			}
 		}
 		if elemTy == nil {
@@ -448,8 +475,15 @@ func (c *Checker) checkExpr(expr Expr, sc *Scope, expected *TypeRef) error {
 		if err := c.validateType(e.TargetType, e.Tok); err != nil {
 			return err
 		}
-		if err := c.checkExpr(e.Value, sc, nil); err != nil {
+		var exp *TypeRef
+		if e.TargetType.Kind == TypeFunc {
+			exp = e.TargetType
+		}
+		if err := c.checkExpr(e.Value, sc, exp); err != nil {
 			return err
+		}
+		if src := e.Value.GetType(); (src.Kind == TypeFunc || e.TargetType.Kind == TypeFunc) && !e.TargetType.Equals(src) {
+			return fmt.Errorf("%s:%d:%d: cannot cast %s to %s", e.Tok.File, e.Tok.Line, e.Tok.Col, src, e.TargetType)
 		}
 		e.SetType(e.TargetType)
 		return nil
@@ -468,7 +502,7 @@ func (c *Checker) checkExpr(expr Expr, sc *Scope, expected *TypeRef) error {
 		ot := e.Operand.GetType()
 		switch e.Op {
 		case TokAmp:
-			if !isLValue(e.Operand) {
+			if !isLValue(e.Operand, sc) {
 				return fmt.Errorf("%s:%d:%d: cannot take address of non-lvalue", e.Tok.File, e.Tok.Line, e.Tok.Col)
 			}
 			e.SetType(&TypeRef{Kind: TypePtr, Elem: ot})
@@ -483,7 +517,7 @@ func (c *Checker) checkExpr(expr Expr, sc *Scope, expected *TypeRef) error {
 			}
 			e.SetType(&TypeRef{Kind: TypeBool, Name: "bool"})
 		case TokPlusPlus, TokMinusMinus:
-			if !isLValue(e.Operand) || (!ot.IsNumeric() && ot.Kind != TypePtr) {
+			if !isLValue(e.Operand, sc) || (!ot.IsNumeric() && ot.Kind != TypePtr) {
 				return fmt.Errorf("%s:%d:%d: operator %q requires numeric or pointer lvalue, got %s", e.Tok.File, e.Tok.Line, e.Tok.Col, e.Tok.Lexeme, ot.String())
 			}
 			e.SetType(ot)
@@ -506,6 +540,9 @@ func (c *Checker) checkExpr(expr Expr, sc *Scope, expected *TypeRef) error {
 		rt := e.Right.GetType()
 		switch e.Op {
 		case TokEq, TokNeq:
+			if (lt.Kind == TypeFunc || rt.Kind == TypeFunc) && !isAssignable(lt, rt, e.Right) && !isAssignable(rt, lt, e.Left) {
+				return fmt.Errorf("%s:%d:%d: cannot compare %s and %s", e.Tok.File, e.Tok.Line, e.Tok.Col, lt, rt)
+			}
 			if lt.Kind == TypeStruct || lt.Kind == TypeSlice || lt.Kind == TypeArray {
 				return fmt.Errorf("%s:%d:%d: operator %q not supported on type %s", e.Tok.File, e.Tok.Line, e.Tok.Col, e.Tok.Lexeme, lt.String())
 			}
@@ -539,7 +576,7 @@ func (c *Checker) checkExpr(expr Expr, sc *Scope, expected *TypeRef) error {
 		if err := c.checkExpr(e.Left, sc, nil); err != nil {
 			return err
 		}
-		if !isLValue(e.Left) {
+		if !isLValue(e.Left, sc) {
 			return fmt.Errorf("%s:%d:%d: left-hand side of assignment is not an lvalue", e.Tok.File, e.Tok.Line, e.Tok.Col)
 		}
 		if idx, ok := e.Left.(*IndexExpr); ok && idx.Target.GetType() != nil && idx.Target.GetType().Kind == TypeStr {
@@ -571,6 +608,16 @@ func (c *Checker) checkExpr(expr Expr, sc *Scope, expected *TypeRef) error {
 		}
 		if err := c.checkExpr(e.Else, sc, e.Then.GetType()); err != nil {
 			return err
+		}
+		if thenType, elseType := e.Then.GetType(), e.Else.GetType(); thenType.Kind == TypeFunc || elseType.Kind == TypeFunc {
+			if isAssignable(thenType, elseType, e.Else) {
+				e.SetType(thenType)
+			} else if isAssignable(elseType, thenType, e.Then) {
+				e.SetType(elseType)
+			} else {
+				return fmt.Errorf("%s:%d:%d: incompatible callback branches %s and %s", e.Tok.File, e.Tok.Line, e.Tok.Col, thenType, elseType)
+			}
+			return nil
 		}
 		e.SetType(e.Then.GetType())
 		return nil
@@ -719,6 +766,26 @@ func (c *Checker) checkExpr(expr Expr, sc *Scope, expected *TypeRef) error {
 		}
 
 		if id, ok := e.Callee.(*IdentExpr); ok {
+			if ty := sc.lookup(id.Name); ty != nil {
+				if ty.Kind != TypeFunc {
+					return fmt.Errorf("%s:%d:%d: %q is not callable (type %s)", e.Tok.File, e.Tok.Line, e.Tok.Col, id.Name, ty)
+				}
+				if len(e.Args) != len(ty.FnParams) {
+					return fmt.Errorf("%s:%d:%d: callback %s expects %d args, got %d", e.Tok.File, e.Tok.Line, e.Tok.Col, id.Name, len(ty.FnParams), len(e.Args))
+				}
+				for i, arg := range e.Args {
+					param := ty.FnParams[i]
+					if err := c.checkExpr(arg, sc, param); err != nil {
+						return err
+					}
+					if !isAssignable(param, arg.GetType(), arg) {
+						return fmt.Errorf("%s:%d:%d: callback %s arg %d expects %s, got %s", e.Tok.File, e.Tok.Line, e.Tok.Col, id.Name, i+1, param, arg.GetType())
+					}
+				}
+				id.SetType(ty)
+				e.SetType(ty.FnReturn)
+				return nil
+			}
 			if fn, ok := c.funcs[id.Name]; ok {
 				if len(e.Args) != len(fn.Params) {
 					return fmt.Errorf("%s:%d:%d: function %s expects %d args, got %d", e.Tok.File, e.Tok.Line, e.Tok.Col, fn.Name, len(fn.Params), len(e.Args))
@@ -752,6 +819,9 @@ func (c *Checker) checkExpr(expr Expr, sc *Scope, expected *TypeRef) error {
 				}
 				e.SetType(ext.RetType)
 				return nil
+			}
+			if generic := c.genericFuncs[id.Name]; generic != nil {
+				return genericError(e.Tok, "generic function %q requires explicit type arguments (use ::<...>)", generic.Tok.Lexeme)
 			}
 			return fmt.Errorf("%s:%d:%d: undefined function %q", e.Tok.File, e.Tok.Line, e.Tok.Col, id.Name)
 		}
@@ -800,6 +870,45 @@ func (c *Checker) validateType(t *TypeRef, tok Token) error {
 		}
 	case TypePtr, TypeSlice, TypeArray, TypeTask:
 		return c.validateType(t.Elem, tok)
+	case TypeFunc:
+		for _, param := range t.FnParams {
+			if param.Kind == TypeVoid {
+				return fmt.Errorf("%s:%d:%d: callback parameters cannot be void; use fn() for zero parameters", tok.File, tok.Line, tok.Col)
+			}
+			if err := c.validateCallbackComponent(param, tok); err != nil {
+				return err
+			}
+		}
+		return c.validateCallbackComponent(t.FnReturn, tok)
+	}
+	return nil
+}
+
+func callbackType(params []Param, ret *TypeRef) *TypeRef {
+	types := make([]*TypeRef, len(params))
+	for i, param := range params {
+		types[i] = param.Type
+	}
+	return &TypeRef{Kind: TypeFunc, FnParams: types, FnReturn: ret}
+}
+
+func (c *Checker) validateCallbackComponent(t *TypeRef, tok Token) error {
+	switch t.Kind {
+	case TypeVar, TypeArray, TypeSlice, TypeTask:
+		return fmt.Errorf("%s:%d:%d: %s is not supported in a C callback signature", tok.File, tok.Line, tok.Col, t)
+	case TypePtr:
+		return c.validateCallbackComponent(t.Elem, tok)
+	default:
+		return c.validateType(t, tok)
+	}
+}
+
+func (c *Checker) validateCallbackTypes(t *TypeRef, tok Token) error {
+	switch t.Kind {
+	case TypePtr, TypeArray, TypeSlice, TypeTask:
+		return c.validateCallbackTypes(t.Elem, tok)
+	case TypeFunc:
+		return c.validateType(t, tok)
 	}
 	return nil
 }
@@ -810,6 +919,10 @@ func isAssignable(dst, src *TypeRef, srcExpr Expr) bool {
 	}
 	if dst.Equals(src) {
 		return true
+	}
+	if dst.Kind == TypeFunc {
+		lit, ok := srcExpr.(*LiteralExpr)
+		return ok && lit.Kind == TokNull
 	}
 	if dst.Kind == TypeSlice && src.Kind == TypeArray && dst.Elem.Equals(src.Elem) {
 		return true
@@ -836,12 +949,14 @@ func isConditionType(t *TypeRef) bool {
 	if t == nil {
 		return false
 	}
-	return t.Kind == TypeBool || t.IsNumeric() || t.Kind == TypePtr
+	return t.Kind == TypeBool || t.IsNumeric() || t.Kind == TypePtr || t.Kind == TypeFunc
 }
 
-func isLValue(e Expr) bool {
+func isLValue(e Expr, sc *Scope) bool {
 	switch ex := e.(type) {
-	case *IdentExpr, *MemberExpr, *IndexExpr:
+	case *IdentExpr:
+		return sc.lookup(ex.Name) != nil
+	case *MemberExpr, *IndexExpr:
 		return true
 	case *UnaryExpr:
 		return ex.Op == TokStar

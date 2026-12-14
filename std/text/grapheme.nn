@@ -1,0 +1,105 @@
+// Default extended grapheme clusters, Unicode 17.0.0, UAX #29 revision 47.
+// https://www.unicode.org/reports/tr29/tr29-47.html
+import "utf8.nn";
+cfile "grapheme_data.c";
+
+extern u32 nn_grapheme_properties(u32 scalar);
+
+// Packed by tools/unicode/generate_grapheme.py.
+const u32 NN_GCB_MASK = 0x0F;
+const u32 NN_GCB_CR = 1;
+const u32 NN_GCB_LF = 2;
+const u32 NN_GCB_CONTROL = 3;
+const u32 NN_GCB_EXTEND = 4;
+const u32 NN_GCB_ZWJ = 5;
+const u32 NN_GCB_RI = 6;
+const u32 NN_GCB_PREPEND = 7;
+const u32 NN_GCB_SPACING_MARK = 8;
+const u32 NN_GCB_L = 9;
+const u32 NN_GCB_V = 10;
+const u32 NN_GCB_T = 11;
+const u32 NN_GCB_LV = 12;
+const u32 NN_GCB_LVT = 13;
+const u32 NN_INCB_MASK = 0x30;
+const u32 NN_INCB_CONSONANT = 0x10;
+const u32 NN_INCB_EXTEND = 0x20;
+const u32 NN_INCB_LINKER = 0x30;
+const u32 NN_EXTENDED_PICTOGRAPHIC = 0x40;
+
+bool NNIsGraphemeControl(u32 gcb) {
+    return gcb == NN_GCB_CR || gcb == NN_GCB_LF || gcb == NN_GCB_CONTROL;
+}
+
+bool NNGraphemeBreak(u32 left, u32 right, bool indicLinked, bool pictographicZWJ, bool oddRI) {
+    u32 a = left & NN_GCB_MASK;
+    u32 b = right & NN_GCB_MASK;
+    if (a == NN_GCB_CR && b == NN_GCB_LF) { return false; } // GB3
+    if (NNIsGraphemeControl(a) || NNIsGraphemeControl(b)) { return true; } // GB4–5
+    if (a == NN_GCB_L && (b == NN_GCB_L || b == NN_GCB_V || b == NN_GCB_LV || b == NN_GCB_LVT)) {
+        return false; // GB6
+    }
+    if ((a == NN_GCB_LV || a == NN_GCB_V) && (b == NN_GCB_V || b == NN_GCB_T)) {
+        return false; // GB7
+    }
+    if ((a == NN_GCB_LVT || a == NN_GCB_T) && b == NN_GCB_T) { return false; } // GB8
+    if (b == NN_GCB_EXTEND || b == NN_GCB_ZWJ || b == NN_GCB_SPACING_MARK || a == NN_GCB_PREPEND) {
+        return false; // GB9, GB9a, GB9b
+    }
+    if (indicLinked && (right & NN_INCB_MASK) == NN_INCB_CONSONANT) { return false; } // GB9c
+    if (pictographicZWJ && (right & NN_EXTENDED_PICTOGRAPHIC) != 0) { return false; } // GB11
+    if (oddRI && b == NN_GCB_RI) { return false; } // GB12–13
+    return true; // GB999
+}
+
+// Start offset at zero and reuse the returned byte offset for the same text.
+// A manually supplied offset must already be a grapheme boundary; this is not
+// checked. The cluster is a borrowed byte slice, valid as long as text is.
+//
+// Malformed UTF-8 ends a preceding valid cluster. At the malformed byte, at
+// end of input, for an out-of-range offset, or for null outputs, returns false
+// and leaves both outputs unchanged. A false result with offset < text.len
+// indicates malformed UTF-8 when iterating from zero with non-null outputs.
+bool TryNextGrapheme(str text, usize* offset, str* cluster) {
+    if (offset == null || cluster == null) {
+        return false;
+    }
+    usize start = *offset;
+    usize end = start;
+    u32 scalar = 0;
+    if (!TryNextUTF8(text, &end, &scalar)) {
+        return false;
+    }
+
+    u32 left = nn_grapheme_properties(scalar);
+    bool indicConsonant = false;
+    bool indicLinked = false;
+    bool pictographicExtend = false;
+    bool oddRI = false;
+    usize next = end;
+    while (TryNextUTF8(text, &next, &scalar)) {
+        u32 incb = left & NN_INCB_MASK;
+        if (incb == NN_INCB_LINKER) {
+            indicLinked = indicConsonant;
+        } else if (incb != NN_INCB_EXTEND) {
+            indicConsonant = incb == NN_INCB_CONSONANT;
+            indicLinked = false;
+        }
+
+        u32 gcb = left & NN_GCB_MASK;
+        bool pictographicZWJ = pictographicExtend && gcb == NN_GCB_ZWJ;
+        pictographicExtend = (left & NN_EXTENDED_PICTOGRAPHIC) != 0 ||
+            (pictographicExtend && gcb == NN_GCB_EXTEND);
+        oddRI = gcb == NN_GCB_RI && !oddRI;
+
+        u32 right = nn_grapheme_properties(scalar);
+        if (NNGraphemeBreak(left, right, indicLinked, pictographicZWJ, oddRI)) {
+            break;
+        }
+        end = next;
+        left = right;
+    }
+
+    *cluster = text[start..end];
+    *offset = end;
+    return true;
+}

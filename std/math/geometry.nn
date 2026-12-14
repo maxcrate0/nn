@@ -1,0 +1,28 @@
+// Vetores e retângulos 2D.
+import "../math.nn";
+
+struct Vec2f {
+    public f32 x;
+    public f32 y;
+
+    public Vec2f Add(Vec2f o) { return new Vec2f { x = this.x + o.x, y = this.y + o.y }; }
+    public Vec2f Sub(Vec2f o) { return new Vec2f { x = this.x - o.x, y = this.y - o.y }; }
+    public Vec2f Scale(f32 s) { return new Vec2f { x = this.x * s, y = this.y * s }; }
+    public f32 Length() { return Sqrtf(this.x * this.x + this.y * this.y); }
+}
+
+struct Rectf {
+    public f32 x;
+    public f32 y;
+    public f32 w;
+    public f32 h;
+
+    public bool Contains(f32 px, f32 py) {
+        return px >= this.x && px <= this.x + this.w && py >= this.y && py <= this.y + this.h;
+    }
+
+    public bool Intersects(Rectf o) {
+        return this.x < o.x + o.w && this.x + this.w > o.x &&
+               this.y < o.y + o.h && this.y + this.h > o.y;
+    }
+}

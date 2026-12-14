@@ -1,0 +1,86 @@
+// Recorte e desenho de sprites a partir de um Canvas.
+import "canvas.nn";
+
+struct SpriteSheet {
+    public Canvas sheet;
+    public i32 tileW;
+    public i32 tileH;
+    public i32 margin;
+    public i32 spacing;
+    public i32 cols;
+    public i32 rows;
+    public i32 count;
+
+    public bool IsValid() {
+        return this.sheet.pixels != null && this.tileW > 0 && this.tileH > 0 && this.count > 0;
+    }
+
+    public void Free() {
+        this.sheet.Free();
+        this.cols = 0;
+        this.rows = 0;
+        this.count = 0;
+    }
+
+    public void DrawCellEx(Canvas* dst, i32 col, i32 row, i32 dx, i32 dy, i32 dw, i32 dh, bool flipX, bool flipY) {
+        if (!this.IsValid() || dst == null) { return; }
+        if (col < 0 || col >= this.cols || row < 0 || row >= this.rows) { return; }
+        i32 sx = this.margin + col * (this.tileW + this.spacing);
+        i32 sy = this.margin + row * (this.tileH + this.spacing);
+        if (dw == this.tileW && dh == this.tileH && !flipX && !flipY) {
+            dst.BlitRect(&this.sheet, sx, sy, this.tileW, this.tileH, dx, dy);
+        } else {
+            dst.BlitScaled(&this.sheet, sx, sy, this.tileW, this.tileH, dx, dy, dw, dh, flipX, flipY);
+        }
+    }
+
+    public void DrawCell(Canvas* dst, i32 col, i32 row, i32 dx, i32 dy, i32 scale, bool flipX) {
+        if (scale < 1) { scale = 1; }
+        this.DrawCellEx(dst, col, row, dx, dy, this.tileW * scale, this.tileH * scale, flipX, false);
+    }
+
+    public void DrawTileEx(Canvas* dst, i32 tileIndex, i32 dx, i32 dy, i32 dw, i32 dh, bool flipX, bool flipY) {
+        if (!this.IsValid() || tileIndex < 0 || tileIndex >= this.count) { return; }
+        i32 col = tileIndex % this.cols;
+        i32 row = tileIndex / this.cols;
+        this.DrawCellEx(dst, col, row, dx, dy, dw, dh, flipX, flipY);
+    }
+
+    public void DrawTile(Canvas* dst, i32 tileIndex, i32 dx, i32 dy, i32 scale, bool flipX) {
+        if (!this.IsValid() || tileIndex < 0 || tileIndex >= this.count) { return; }
+        if (scale < 1) { scale = 1; }
+        i32 col = tileIndex % this.cols;
+        i32 row = tileIndex / this.cols;
+        this.DrawCell(dst, col, row, dx, dy, scale, flipX);
+    }
+}
+
+SpriteSheet SpriteSheetCreateEx(Canvas sheet, i32 tileW, i32 tileH, i32 margin, i32 spacing) {
+    if (sheet.pixels == null || tileW <= 0 || tileH <= 0) {
+        return new SpriteSheet {
+            sheet = sheet, tileW = tileW, tileH = tileH,
+            margin = margin, spacing = spacing,
+            cols = 0, rows = 0, count = 0
+        };
+    }
+    if (margin < 0) { margin = 0; }
+    if (spacing < 0) { spacing = 0; }
+    i32 usableW = sheet.width - margin * 2;
+    i32 usableH = sheet.height - margin * 2;
+    i32 cols = usableW >= tileW ? ((usableW + spacing) / (tileW + spacing)) : 0;
+    i32 rows = usableH >= tileH ? ((usableH + spacing) / (tileH + spacing)) : 0;
+    return new SpriteSheet {
+        sheet = sheet,
+        tileW = tileW,
+        tileH = tileH,
+        margin = margin,
+        spacing = spacing,
+        cols = cols,
+        rows = rows,
+        count = cols * rows
+    };
+}
+
+SpriteSheet SpriteSheetCreate(Canvas sheet, i32 tileW, i32 tileH) {
+    return SpriteSheetCreateEx(sheet, tileW, tileH, 0, 0);
+}

@@ -1,0 +1,23 @@
+// Operações optativas sobre spans; a indexação direta continua disponível.
+module spans;
+
+public bool TryGet<T>(Span<T> values, usize index, T* value) {
+    if (value == null || values.ptr == null || index >= values.len) {
+        return false;
+    }
+    *value = values[index];
+    return true;
+}
+
+public bool TrySlice<T>(Span<T> values, usize start, usize end, Span<T>* result) {
+    if (result == null || start > end || end > values.len) {
+        return false;
+    }
+    if (values.ptr == null) {
+        if (values.len != 0) { return false; }
+        *result = values;
+    } else {
+        *result = values[start..end];
+    }
+    return true;
+}

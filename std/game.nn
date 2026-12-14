@@ -1,0 +1,3 @@
+// Compatibilidade. Importe câmera e partículas separadamente em código novo.
+import "gfx/camera.nn";
+import "gfx/particles.nn";

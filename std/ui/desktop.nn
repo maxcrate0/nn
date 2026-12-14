@@ -1,0 +1,3 @@
+// Agregado para controles, gráficos de dados e edição de texto.
+import "widgets.nn";
+import "editor.nn";

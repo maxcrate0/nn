@@ -1,0 +1,2 @@
+// Import histórico para decodificação de imagens e folhas de sprites.
+import "image/sprites.nn";

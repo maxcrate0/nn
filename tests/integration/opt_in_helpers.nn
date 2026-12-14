@@ -1,0 +1,68 @@
+import "../../std/assert.nn";
+import "../../std/span.nn" as spans;
+import "../../std/memory/buffer.nn";
+import "../../std/io/transfer.nn";
+
+extern void* tmpfile();
+extern void rewind(void* stream);
+
+int Main() {
+    u8[3] source = { 9, 0, 42 };
+    Span<u8> bytes = source[0..3];
+    u8 value = 17;
+    Assert(spans.TryGet::<u8>(bytes, 2, &value) && value == 42, "valid index");
+    Assert(!spans.TryGet::<u8>(bytes, 3, &value) && value == 42, "invalid index preserves output");
+    Assert(!spans.TryGet::<u8>(bytes, 0, null), "missing output");
+    Assert(bytes[0] == 9, "direct indexing remains available");
+
+    Span<u8> view;
+    Assert(spans.TrySlice::<u8>(bytes, 1, 3, &view) && view.len == 2 && view[1] == 42, "valid slice");
+    Assert(!spans.TrySlice::<u8>(bytes, 2, 1, &view) && view.len == 2, "reversed slice preserves output");
+    Assert(!spans.TrySlice::<u8>(bytes, 0, 4, &view) && view.len == 2, "slice is not silently truncated");
+    Assert(spans.TrySlice::<u8>(bytes, 3, 3, &view) && view.len == 0, "empty slice at end");
+    Span<u8> empty;
+    Assert(spans.TrySlice::<u8>(empty, 0, 0, &view) && view.ptr == null, "empty span has no pointer arithmetic");
+
+    i32[2] pair = { -3, 800 };
+    i32 second = 0;
+    Assert(spans.TryGet::<i32>(pair[0..2], 1, &second) && second == 800, "elements are not restricted to bytes");
+
+    u8* allocation = null;
+    usize capacity = 0;
+    Assert(TryReserveBytes(&allocation, &capacity, 4) && capacity >= 4, "initial allocation");
+    defer free(allocation);
+    allocation[0] = 77;
+    Assert(TryReserveBytes(&allocation, &capacity, 30) && allocation[0] == 77, "growth preserves bytes");
+    u8* original = allocation;
+    usize originalCapacity = capacity;
+    Assert(TryReserveBytes(&allocation, &capacity, 1) && allocation == original, "sufficient capacity keeps pointer");
+    Assert(!TryReserveBytes(&allocation, &capacity, cast<usize>(-1)), "allocation failure");
+    Assert(allocation == original && capacity == originalCapacity && allocation[0] == 77, "failure keeps original buffer");
+    i32* integers = null;
+    usize integerCapacity = 0;
+    Assert(TryReserve::<i32>(&integers, &integerCapacity, 2), "typed allocation");
+    defer free(integers);
+    integers[1] = 800;
+    Assert(!TryReserve::<i32>(&integers, &integerCapacity, cast<usize>(-1)), "size multiplication overflow");
+    Assert(integerCapacity == 2 && integers[1] == 800, "overflow keeps typed buffer");
+
+    void* stream = tmpfile();
+    Assert(stream != null, "temporary stream");
+    defer fclose(stream);
+    FileTransfer write = WriteAll(stream, bytes);
+    Assert(write.count == 3 && write.status == FILE_TRANSFER_OK, "write complete byte sequence");
+    rewind(stream);
+
+    u8[4] destination = { 255, 255, 255, 255 };
+    FileTransfer read = ReadExact(stream, destination[0..4]);
+    Assert(read.count == 3 && read.status == FILE_TRANSFER_EOF, "EOF retains transferred prefix");
+    Assert(destination[0] == 9 && destination[1] == 0 && destination[2] == 42 && destination[3] == 255, "binary prefix");
+    rewind(stream);
+    read = ReadExact(stream, destination[0..3]);
+    Assert(read.count == 3 && read.status == FILE_TRANSFER_OK, "complete read");
+    read = ReadExact(stream, empty);
+    Assert(read.count == 0 && read.status == FILE_TRANSFER_OK, "no read for empty span");
+    read = ReadExact(null, bytes);
+    Assert(read.count == 0 && read.status == FILE_TRANSFER_INVALID, "null stream");
+    return 0;
+}

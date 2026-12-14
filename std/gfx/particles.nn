@@ -1,0 +1,72 @@
+// Simulação e desenho de partículas em um Canvas.
+import "canvas.nn";
+
+struct Particle {
+    public f32 x;
+    public f32 y;
+    public f32 vx;
+    public f32 vy;
+    public f32 life;
+    public f32 maxLife;
+    public i32 size;
+    public Color color;
+}
+
+struct ParticleSystem {
+    public Particle* items;
+    public i32 capacity;
+    public i32 count;
+
+    public void Free() {
+        if (this.items != null) {
+            free(this.items);
+            this.items = null;
+        }
+        this.count = 0;
+        this.capacity = 0;
+    }
+
+    public void Spawn(f32 x, f32 y, f32 vx, f32 vy, f32 life, i32 size, Color c) {
+        if (this.count >= this.capacity) { return; }
+        this.items[this.count] = new Particle {
+            x = x, y = y, vx = vx, vy = vy,
+            life = life, maxLife = life, size = size, color = c
+        };
+        this.count++;
+    }
+
+    public void Update(f32 dt) {
+        i32 i = 0;
+        while (i < this.count) {
+            this.items[i].x += this.items[i].vx * dt;
+            this.items[i].y += this.items[i].vy * dt;
+            this.items[i].life -= dt;
+            if (this.items[i].life <= 0.0f) {
+                this.items[i] = this.items[this.count - 1];
+                this.count--;
+            } else {
+                i++;
+            }
+        }
+    }
+
+    public void Draw(Canvas* c) {
+        for (i32 i = 0; i < this.count; i++) {
+            Particle p = this.items[i];
+            f32 alphaRatio = p.maxLife > 0.0f ? (p.life / p.maxLife) : 0.0f;
+            if (alphaRatio < 0.0f) { alphaRatio = 0.0f; }
+            u8 alpha = cast<u8>(alphaRatio * 255.0f);
+            Color col = p.color.WithAlpha(alpha);
+            if (p.size <= 1) {
+                c.SetPixel(cast<i32>(p.x), cast<i32>(p.y), col);
+            } else {
+                c.FillCircle(cast<i32>(p.x), cast<i32>(p.y), p.size, col);
+            }
+        }
+    }
+}
+
+ParticleSystem ParticleSystemCreate(i32 capacity) {
+    Particle* buf = cast<Particle*>(calloc(cast<usize>(capacity), sizeof(Particle)));
+    return new ParticleSystem { items = buf, capacity = capacity, count = 0 };
+}

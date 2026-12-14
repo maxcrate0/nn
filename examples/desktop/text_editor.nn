@@ -1,0 +1,60 @@
+// Editor de texto interativo para desktop.
+import "../../std/ui/controls.nn";
+import "../../std/ui/editor.nn";
+
+int Main() {
+    Window win = WindowCreate("nn Editor - Editor de Texto Nativo", 900, 620);
+    defer win.Close();
+
+    Canvas canvas = CanvasCreate(win.width, win.height);
+    defer canvas.Free();
+
+    UiContext ui = UiCreate(&canvas, ThemeDark());
+    TextEditor editor = TextEditorCreate();
+    defer editor.Free();
+
+    editor.LoadText(
+        "// Bem-vindo ao Editor de Texto em nn!\n// Use as setas, Home/End, PageUp/PageDown, Enter, Backspace, Delete, Tab.\n// Clique em qualquer linha para posicionar o cursor ou role com o mouse.\n\nimport \"../../std/io/console.nn\";\n\nint Main() {\n    PrintlnStr(\"Ola do editor nativo em nn!\");\n    return 0;\n}\n"
+    );
+
+    bool darkMode = true;
+
+    while (win.PollEvents()) {
+        if (win.width != canvas.width || win.height != canvas.height) {
+            canvas.Resize(win.width, win.height);
+        }
+
+        ui.BeginFrame(&win);
+
+        // Barra superior
+        ui.BeginColumn(8, 12);
+        ui.BeginRow(10, 0);
+        UiHeading(&ui, "nnEdit");
+        if (UiButton(&ui, "Limpar", 84, 28)) {
+            editor.LoadText("");
+        }
+        if (UiButton(&ui, "Exemplo", 90, 28)) {
+            editor.LoadText("int Soma(int a, int b) {\n    return a + b;\n}\n");
+        }
+        if (UiButton(&ui, darkMode ? "Tema Claro" : "Tema Escuro", 116, 28)) {
+            darkMode = !darkMode;
+            ui.theme = darkMode ? ThemeDark() : ThemeLight();
+        }
+        ui.EndLayout();
+
+        // Área do editor ocupando o restante da janela
+        i32 edW = canvas.width - 24;
+        i32 edH = canvas.height - 64;
+        if (edW < 200) { edW = 200; }
+        if (edH < 150) { edH = 150; }
+        editor.Update(&ui, 12, 52, edW, edH);
+
+        ui.EndLayout();
+        ui.EndFrame();
+
+        win.Present(&canvas);
+        SleepMs(16);
+    }
+
+    return 0;
+}

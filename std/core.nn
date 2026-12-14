@@ -1,24 +1,3 @@
-// std/core.nn - Biblioteca padrão mínima da linguagem nn
-extern int printf(char* fmt, ...);
-extern void* malloc(usize size);
-extern void* calloc(usize count, usize size);
-extern void* realloc(void* ptr, usize size);
-extern void free(void* ptr);
-extern void* memcpy(void* dst, void* src, usize n);
-extern void* memset(void* dst, int val, usize n);
-extern void exit(int code);
-
-void PrintStr(str s) {
-    printf("%.*s", cast<int>(s.len), s.ptr);
-}
-
-void PrintlnStr(str s) {
-    printf("%.*s\n", cast<int>(s.len), s.ptr);
-}
-
-void Assert(bool cond, str msg) {
-    if (!cond) {
-        printf("ASSERTION FAILED: %.*s\n", cast<int>(msg.len), msg.ptr);
-        exit(1);
-    }
-}
+// Agregado histórico para memória, saída de texto, saída do processo e asserções.
+import "memory.nn";
+import "assert.nn";

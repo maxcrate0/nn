@@ -1,0 +1,133 @@
+// Mixer de áudio polifônico e sintetizador retrô.
+import "core.nn";
+
+cfile "audio/win32.c";
+link "winmm";
+link "ole32";
+link "mfplat";
+link "mfreadwrite";
+link "mfuuid";
+
+extern i32  nn_audio_init();
+extern void nn_audio_shutdown();
+extern void* nn_sound_load(u8* path, i32 path_len, i32* out_sr, i32* out_ch, f32* out_dur);
+extern void nn_sound_free(void* handle);
+extern i32  nn_sound_play(void* handle, f32 volume, i32 loop);
+extern i32  nn_audio_play_tone(f32 freq_hz, i32 duration_ms, i32 wave_type, f32 volume);
+extern void nn_audio_stop_voice(i32 voice_handle);
+extern void nn_audio_stop_all();
+extern void nn_audio_pause_voice(i32 voice_handle, i32 paused);
+extern void nn_audio_pause_all(i32 paused);
+extern void nn_audio_set_master_volume(f32 volume);
+extern void nn_audio_set_voice_volume(i32 voice_handle, f32 volume);
+extern void nn_audio_set_voice_pan(i32 voice_handle, f32 pan);
+extern f32  nn_audio_get_voice_pos_sec(i32 voice_handle);
+extern void nn_audio_seek_voice(i32 voice_handle, f32 sec);
+extern i32  nn_audio_is_playing(i32 voice_handle);
+
+const i32 WAVE_SINE     = 0;
+const i32 WAVE_SQUARE   = 1;
+const i32 WAVE_TRIANGLE = 2;
+const i32 WAVE_NOISE    = 3;
+
+bool AudioInit() {
+    return nn_audio_init() != 0;
+}
+
+void AudioShutdown() {
+    nn_audio_shutdown();
+}
+
+void AudioSetMasterVolume(f32 volume) {
+    nn_audio_set_master_volume(volume);
+}
+
+void AudioStopAll() {
+    nn_audio_stop_all();
+}
+
+void AudioPauseAll() {
+    nn_audio_pause_all(1);
+}
+
+void AudioResumeAll() {
+    nn_audio_pause_all(0);
+}
+
+void AudioStopVoice(i32 voice) {
+    nn_audio_stop_voice(voice);
+}
+
+void AudioPauseVoice(i32 voice) {
+    nn_audio_pause_voice(voice, 1);
+}
+
+void AudioResumeVoice(i32 voice) {
+    nn_audio_pause_voice(voice, 0);
+}
+
+void AudioSetVoiceVolume(i32 voice, f32 volume) {
+    nn_audio_set_voice_volume(voice, volume);
+}
+
+// Pan estéreo: -1.0 (esquerda) até +1.0 (direita)
+void AudioSetVoicePan(i32 voice, f32 pan) {
+    nn_audio_set_voice_pan(voice, pan);
+}
+
+f32 AudioGetVoicePos(i32 voice) {
+    return nn_audio_get_voice_pos_sec(voice);
+}
+
+void AudioSeekVoice(i32 voice, f32 sec) {
+    nn_audio_seek_voice(voice, sec);
+}
+
+bool AudioIsPlaying(i32 voice) {
+    return nn_audio_is_playing(voice) != 0;
+}
+
+i32 AudioPlayTone(f32 freqHz, i32 durationMs, i32 waveType, f32 volume) {
+    return nn_audio_play_tone(freqHz, durationMs, waveType, volume);
+}
+
+struct Sound {
+    public void* handle;
+    public i32 sampleRate;
+    public i32 channels;
+    public f32 durationSec;
+
+    public bool IsValid() {
+        return this.handle != null;
+    }
+
+    public i32 Play(f32 volume) {
+        if (this.handle == null) { return -1; }
+        return nn_sound_play(this.handle, volume, 0);
+    }
+
+    public i32 PlayLoop(f32 volume) {
+        if (this.handle == null) { return -1; }
+        return nn_sound_play(this.handle, volume, 1);
+    }
+
+    public void Free() {
+        if (this.handle != null) {
+            nn_sound_free(this.handle);
+            this.handle = null;
+        }
+    }
+}
+
+Sound SoundLoad(str path) {
+    i32 sr = 0;
+    i32 ch = 0;
+    f32 dur = 0.0f;
+    void* h = nn_sound_load(path.ptr, cast<i32>(path.len), &sr, &ch, &dur);
+    return new Sound {
+        handle = h,
+        sampleRate = sr,
+        channels = ch,
+        durationSec = dur
+    };
+}

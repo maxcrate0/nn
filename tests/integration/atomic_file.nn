@@ -1,0 +1,47 @@
+// Execute com atomic_file.ps1, que fornece um diretório descartável e exclusivo.
+import "../../std/assert.nn";
+import "../../std/io/atomic_file.nn";
+import "../../std/io/transfer.nn";
+
+void ExpectBytes(Span<u8> expected) {
+    void* file = fopen("value.bin", "rb");
+    Assert(file != null, "destino deve existir");
+    defer fclose(file);
+    u8[8] buffer;
+    Span<u8> bytes = buffer[0..8];
+    Assert(fread(bytes.ptr, 1, bytes.len, file) == expected.len, "tamanho inesperado");
+    Assert(ferror(file) == 0 && feof(file) != 0, "leitura deve chegar ao fim");
+    for (usize i = 0; i < expected.len; i++) {
+        Assert(bytes.ptr[i] == expected.ptr[i], "byte inesperado");
+    }
+}
+
+int Main() {
+    u8[3] first = { 1, 0, 255 };
+    u8[2] second = { 7, 8 };
+    Span<u8> original = first[0..3];
+    Span<u8> replacement = second[0..2];
+    Span<u8> empty = second[0..0];
+
+    Assert(AtomicWriteFile("value.bin", original), "criacao deve funcionar");
+    ExpectBytes(original);
+    Assert(AtomicWriteFile("./value.bin", replacement), "substituicao deve funcionar");
+    ExpectBytes(replacement);
+
+    void* locked = fopen("value.bin", "rb");
+    Assert(locked != null, "deve abrir destino sem compartilhamento de exclusao");
+    FileTransfer denied = WriteAll(locked, original);
+    Assert(denied.status == FILE_TRANSFER_ERROR && denied.count == 0, "stream somente leitura");
+    bool replaced = AtomicWriteFile("value.bin", original);
+    fclose(locked);
+    Assert(!replaced, "rename deve falhar enquanto destino bloqueia exclusao");
+    ExpectBytes(replacement);
+
+    Assert(!AtomicWriteFile("value.bin\0suffix", original), "NUL deve ser rejeitado");
+    Assert(!AtomicWriteFile("\xff", original), "UTF-8 invalido deve ser rejeitado");
+    ExpectBytes(replacement);
+    Assert(AtomicWriteFile("value.bin", empty), "deve substituir por arquivo vazio");
+    ExpectBytes(empty);
+    Assert(AtomicWriteFile("café.bin", original), "caminho UTF-8 deve funcionar");
+    return 0;
+}

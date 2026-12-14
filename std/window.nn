@@ -1,0 +1,104 @@
+// Janela nativa, entrada de teclado e mouse, e apresentação de Canvas.
+import "core.nn";
+import "gfx/canvas.nn";
+import "input/codes.nn";
+import "time.nn";
+
+cfile "window/win32.c";
+link "user32";
+link "gdi32";
+link "opengl32";
+
+extern void* nn_win_create(u8* title, i32 title_len, i32 width, i32 height);
+extern void nn_win_destroy(void* win);
+extern i32 nn_win_poll(void* win);
+extern void nn_win_present(void* win, u32* pixels, i32 w, i32 h);
+extern void nn_win_set_title(void* win, u8* title, i32 title_len);
+extern i32 nn_win_width(void* win);
+extern i32 nn_win_height(void* win);
+extern i32 nn_win_key_down(void* win, i32 vk);
+extern i32 nn_win_key_pressed(void* win, i32 vk);
+extern i32 nn_win_char_pop(void* win);
+extern i32 nn_win_mouse_x(void* win);
+extern i32 nn_win_mouse_y(void* win);
+extern i32 nn_win_mouse_down(void* win, i32 btn);
+extern i32 nn_win_mouse_pressed(void* win, i32 btn);
+extern i32 nn_win_mouse_released(void* win, i32 btn);
+extern i32 nn_win_mouse_wheel(void* win);
+extern f64 nn_win_time(void* win);
+extern i32 nn_win_is_gpu(void* win);
+extern void nn_win_set_vsync(void* win, i32 enabled);
+extern i32 nn_win_gpu_name(void* win, u8* out_buf, i32 cap);
+
+struct Window {
+    public void* handle;
+    public i32 width;
+    public i32 height;
+    public f64 lastTime;
+    public f64 dt;
+
+    public bool PollEvents() {
+        if (this.handle == null) { return false; }
+        i32 alive = nn_win_poll(this.handle);
+        this.width = nn_win_width(this.handle);
+        this.height = nn_win_height(this.handle);
+        f64 now = nn_win_time(this.handle);
+        this.dt = now - this.lastTime;
+        if (this.dt > 0.1) { this.dt = 0.1; }
+        if (this.dt < 0.0) { this.dt = 0.0; }
+        this.lastTime = now;
+        return alive != 0;
+    }
+
+    public void Present(Canvas* canvas) {
+        if (this.handle == null || canvas == null) { return; }
+        nn_win_present(this.handle, canvas.pixels, canvas.width, canvas.height);
+    }
+
+    public void Close() {
+        if (this.handle != null) {
+            nn_win_destroy(this.handle);
+            this.handle = null;
+        }
+    }
+
+    public void SetTitle(str title) {
+        if (this.handle != null) {
+            nn_win_set_title(this.handle, title.ptr, cast<i32>(title.len));
+        }
+    }
+
+    public bool IsKeyDown(i32 key) {
+        return nn_win_key_down(this.handle, key) != 0;
+    }
+
+    public bool IsKeyPressed(i32 key) {
+        return nn_win_key_pressed(this.handle, key) != 0;
+    }
+
+    public i32 PopChar() {
+        return nn_win_char_pop(this.handle);
+    }
+
+    public i32 MouseX() { return nn_win_mouse_x(this.handle); }
+    public i32 MouseY() { return nn_win_mouse_y(this.handle); }
+    public bool IsMouseDown(i32 btn) { return nn_win_mouse_down(this.handle, btn) != 0; }
+    public bool IsMousePressed(i32 btn) { return nn_win_mouse_pressed(this.handle, btn) != 0; }
+    public bool IsMouseReleased(i32 btn) { return nn_win_mouse_released(this.handle, btn) != 0; }
+    public i32 MouseWheel() { return nn_win_mouse_wheel(this.handle); }
+    public f64 TimeSec() { return nn_win_time(this.handle); }
+    public bool IsGpuAccelerated() { return nn_win_is_gpu(this.handle) != 0; }
+    public void SetVSync(bool enabled) { nn_win_set_vsync(this.handle, enabled ? 1 : 0); }
+    public i32 ReadGpuName(u8* buf, i32 cap) { return nn_win_gpu_name(this.handle, buf, cap); }
+}
+
+Window WindowCreate(str title, i32 width, i32 height) {
+    void* h = nn_win_create(title.ptr, cast<i32>(title.len), width, height);
+    return new Window {
+        handle = h,
+        width = width,
+        height = height,
+        lastTime = 0.0,
+        dt = 0.016
+    };
+}

@@ -1,0 +1,32 @@
+// Transformações não lineares aplicadas a cada elemento de uma matriz.
+import "matrix.nn";
+
+extern f32 expf(f32 x);
+
+Matrix MatReLU(Matrix a) {
+    Matrix out = MatZeros(a.rows, a.cols);
+    usize n = a.rows * a.cols;
+    for (usize i = 0; i < n; i++) {
+        f32 v = a.data[i];
+        out.data[i] = v > 0.0f ? v : 0.0f;
+    }
+    return out;
+}
+
+Matrix MatSigmoid(Matrix a) {
+    Matrix out = MatZeros(a.rows, a.cols);
+    usize n = a.rows * a.cols;
+    for (usize i = 0; i < n; i++) {
+        out.data[i] = 1.0f / (1.0f + expf(-a.data[i]));
+    }
+    return out;
+}
+
+void MatReLUInPlace(Matrix m) {
+    usize n = m.rows * m.cols;
+    for (usize i = 0; i < n; i++) {
+        if (m.data[i] < 0.0f) {
+            m.data[i] = 0.0f;
+        }
+    }
+}

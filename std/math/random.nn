@@ -1,0 +1,14 @@
+// Gerador pseudoaleatório xorshift32 com estado explícito.
+u32 RngNext(u32* state) {
+    u32 x = *state;
+    if (x == 0) { x = 2463534242; }
+    x = x ^ (x << 13);
+    x = x ^ (x >> 17);
+    x = x ^ (x << 5);
+    *state = x;
+    return x;
+}
+
+f32 RngFloat(u32* state) {
+    return cast<f32>(RngNext(state) & 0xFFFF) / 65535.0f;
+}

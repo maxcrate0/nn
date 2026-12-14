@@ -2,7 +2,7 @@
 import "../core.nn";
 import "color.nn";
 import "font.nn";
-import "window.nn";
+import "../window.nn";
 
 extern void nn_gpu_begin(void* win);
 extern void nn_gpu_end(void* win);

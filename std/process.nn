@@ -1,0 +1,2 @@
+// Encerramento explícito do processo em execução.
+extern void exit(int code);

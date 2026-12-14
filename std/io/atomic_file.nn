@@ -1,0 +1,14 @@
+// Escrita atômica opt-in para arquivos de sistemas de arquivos locais no Windows.
+cfile "atomic_file_win32.c";
+
+extern i32 nn_win_atomic_write_file(u8* path, usize path_len, u8* data, usize len);
+
+// Cria ou substitui o arquivo inteiro; retorna true após um único rename.
+// O caminho é UTF-8 sem NUL, em uma unidade Windows, e o diretório pai deve
+// existir e permanecer estável durante a operação. Um span vazio cria um
+// arquivo vazio. Em caso de falha, o destino não é alterado e o temporário
+// é removido se o sistema permitir.
+// Sem garantias de durabilidade após queda, rede ou preservação de metadados.
+bool AtomicWriteFile(str path, Span<u8> bytes) {
+    return nn_win_atomic_write_file(path.ptr, path.len, bytes.ptr, bytes.len) != 0;
+}
